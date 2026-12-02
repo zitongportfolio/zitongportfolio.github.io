@@ -257,7 +257,9 @@ function startVoid(el) {
     return { a, yaw: yaw * Math.PI / 180, pitch: pitch * Math.PI / 180, dist, r: ratio(k) };
   });
   let cy = 0.4, cp = 0, vy = 0, vp = 0, drag = null, moved = 0, last = performance.now(), mx = 0, my = 0;
+  const compactGallery = matchMedia("(max-width:760px)");
   function frame(now) {
+    if (compactGallery.matches) { last = now; raf = requestAnimationFrame(frame); return; }
     const dt = Math.min(50, now - last); last = now;
     if (!drag) { cy += (vy + 0.00011 * dt); vy *= 0.94; cp += vp + (my * 0.04 - cp) * 0.02; vp *= 0.9; }
     cp = Math.max(-0.35, Math.min(0.35, cp));
@@ -296,7 +298,7 @@ function startVoid(el) {
   window.addEventListener('pointerup', up);
   el.addEventListener('click', e => { if (moved > 8) { e.preventDefault(); e.stopPropagation(); } }, true);
   el.addEventListener('dragstart', e => e.preventDefault());
-  el.addEventListener('wheel', e => { if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { vy += e.deltaX * 0.0004; e.preventDefault(); } }, { passive: false });
+  el.addEventListener('wheel', e => { if (!compactGallery.matches && Math.abs(e.deltaX) > Math.abs(e.deltaY)) { vy += e.deltaX * 0.0004; e.preventDefault(); } }, { passive: false });
   cleanup.push(() => { cancelAnimationFrame(raf); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); });
 }
 
@@ -372,6 +374,11 @@ function turnGL(canvas, imgs) {
     x-=swing*lengthWeight*outsideStand*(.8+.2*sin(x*.055));
     vec4 FA=texture2D(tA,vec2((x-co+cA)/W,uv.y)),FB=texture2D(tB,vec2((x-co+cB)/W,uv.y));
     vec4 fl=vec4(FA.rgb*FA.a,FA.a)*(1.-sf)+vec4(FB.rgb*FB.a,FB.a)*sf;
+    // Preserve the coverage of isolated threads between the two real views.
+    float coverage = max(FA.a*(1.-smoothstep(.35,.85,t)), FB.a*smoothstep(.15,.65,t));
+    float threadAlpha = max(fl.a,coverage);
+    fl.rgb *= threadAlpha/max(fl.a,.0001);
+    fl.a = threadAlpha;
     cyl=mix(cyl,fl,k);}
    gl_FragColor=cyl;}`;
   const sh = (ty, src) => { const o = gl.createShader(ty); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };

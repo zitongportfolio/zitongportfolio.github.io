@@ -751,3 +751,44 @@ footer.foot .mail{font-style:italic}
   .s-hero .hero-badge { max-width: 100%; white-space: normal; }
   .facts div { grid-template-columns: minmax(5rem,32%) minmax(0,1fr); }
 }
+
+:root {
+  --serif: "Instrument Serif", "ZJ Serif SC", "Songti SC", Georgia, serif;
+  --sans: "Instrument Sans", "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+button, select, input { font-family: var(--sans); }
+.drape-rail .fig { flex-basis: clamp(9rem, 19%, 16rem); }
+.home .turn .angle { bottom: -1.6rem; }
+@media (min-width:761px) { .home .turn { bottom: 2.4rem; } }
+
+@media (max-width:760px) {
+  .home {
+    display: grid; grid-template-columns: minmax(0,1fr);
+    grid-template-areas: "intro" "name" "dress" "actions" "gallery";
+    grid-template-rows: auto auto minmax(19rem,48svh) auto auto;
+    height: auto; min-height: 100svh;
+    padding: calc(var(--navh) + .7rem) var(--pad) 1rem;
+    gap: .65rem;
+  }
+  .home-left,.home-name,.home-right,.home .turn,.home .void {
+    position: relative; inset: auto; transform: none; margin: 0;
+  }
+  .home-left { grid-area: intro; max-width: 100%; }
+  .home-left .role { font-size: .95rem; line-height: 1.2; }
+  .home-left .tag { font-size: .68rem; letter-spacing: .075em; margin-top: .2rem; max-width: 34em; }
+  .home-name { grid-area: name; line-height: 1.08; font-size: clamp(2.7rem,12vw,5rem); }
+  .home-name .w { display: inline-block; overflow: visible; }
+  .home-name .w + .w { margin-left: .14em; }
+  .home-name small { margin-top: .18rem; font-size: .68rem; }
+  .home .turn { grid-area: dress; justify-self: center; height: calc(100% - 1.2rem); max-width:100%; animation:none; opacity:1; }
+  .home .turn .angle { bottom: -1rem; font-size:.65rem; }
+  .home-right { grid-area: actions; align-items:center; }
+  .home .void { grid-area: gallery; display:flex; gap:.75rem; overflow-x:auto; padding:.5rem 0; z-index:4; touch-action:pan-x pan-y; }
+  .home .vcard { position:relative; inset:auto; flex:0 0 5.4rem; width:5.4rem!important; height:auto!important; transform:none!important; opacity:1!important; visibility:visible!important; }
+  .home .vcard .sprite,.home .vcard img { display:block; width:100%; height:4.3rem; }
+  .home .vcard span:not(.sprite) { position:static; display:block; margin:.3rem 0 0; white-space:normal; font-size:.61rem; letter-spacing:.04em; line-height:1.2; }
+  .drape-rail .fig { flex-basis: clamp(8.8rem,49%,13rem); }
+}
+@media (max-width:760px){
+  .home .vcard .sprite { position:static; margin:0; opacity:1; }
+}
