@@ -686,3 +686,68 @@ footer.foot .mail{font-style:italic}
   .about-top.nopic h1 { grid-row: auto; }
   .s-hero h1 { text-wrap: wrap; }
 }
+
+@font-face {
+  font-family: "Instrument Serif";
+  src: url("../fonts/InstrumentSerif-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+.home-name, .index h1, .s-hero h1, .about-top h1, .row h2,
+.blk-head h2, .feature h2, .end .nextlink b {
+  font-family: "Instrument Serif", var(--serif);
+  font-weight: 400;
+  letter-spacing: -.012em;
+}
+.home-name { letter-spacing: .025em; }
+.drape-rail {
+  display: flex;
+  gap: .65rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: thin;
+  padding-bottom: .75rem;
+}
+.drape-rail .fig { flex: 0 0 clamp(14rem,29%,29rem); scroll-snap-align: start; margin: 0; }
+.drape-rail .ph { background: #171519; }
+.drape-rail .fig img { display: block; width: 100%; height: auto; aspect-ratio: 3/4; object-fit: contain; }
+.rail-controls, .turn-controls {
+  display: flex; justify-content: center; align-items: center; gap: 1rem; margin-top: 1rem;
+}
+.rail-controls button, .turn-controls button {
+  min-width: 44px; min-height: 44px; border: 1px solid currentColor;
+  border-radius: 2rem; background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.rail-controls button, .turn-controls [data-step] { font-size: 1.5rem; }
+.rail-controls button:disabled { opacity: .35; cursor: default; }
+.rail-controls output { font-variant-numeric: tabular-nums; min-width: 5.5rem; text-align: center; }
+.turn-controls [data-photo] { padding-inline: 1.25rem; }
+.tailoring-panel {
+  display: grid; place-items: center; background: var(--panel); overflow: hidden;
+}
+.tailoring-turn {
+  position: relative; inset: auto; transform: none; z-index: auto; touch-action: pan-y;
+  aspect-ratio: 3/5; height: min(75svh, 800px, 148vw); max-width: 100%;
+}
+.tailoring-turn .angle { color: var(--fg); bottom: .15rem; font-size: .75rem; }
+.tailoring-turn img, .tailoring-turn canvas.gl { filter: none; }
+@media (max-width: 760px) {
+  .blk-head { grid-template-columns: minmax(0,1fr); }
+  .s-hero.wide .txt, .feature { grid-template-columns: minmax(0,1fr); }
+  .home-right { flex-wrap: wrap; gap: .45rem; }
+  .home-right .btn { font-size: .75rem; padding: .65rem .9rem; }
+  .home .turn { bottom: 3.75rem; height: min(56svh, 142vw); }
+  .home-name { font-size: clamp(3.4rem, 15vw, 6.75rem); }
+  .drape-rail .fig { flex-basis: 79%; }
+  .nav.open .links { max-height: calc(100svh - var(--navh)); overflow-y: auto; }
+}
+@media (min-width:761px) and (max-width:1100px) {
+  .s-hero h1 { font-size: clamp(2.8rem,5.8vw,4.25rem); }
+}
+@media (max-width: 760px) {
+  .s-hero { grid-template-columns: minmax(0,1fr); }
+  .s-hero .txt, .s-hero .txt > div, .facts dd { min-width: 0; }
+  .s-hero .hero-badge { max-width: 100%; white-space: normal; }
+  .facts div { grid-template-columns: minmax(5rem,32%) minmax(0,1fr); }
+}

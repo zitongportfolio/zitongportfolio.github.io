@@ -346,7 +346,7 @@ function turnGL(canvas, imgs) {
   if (imgs.some(im => im.naturalWidth !== W || im.naturalHeight !== H)) return null;
   const spans = imgs.map(turnSpans); if (spans.some(s => !s)) return null;
   const vs = 'attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}';
-  const fs = `precision highp float;varying vec2 uv;uniform sampler2D tA,tB,sp;uniform float t,rA,rB,W,hA,hB;
+  const fs = `precision highp float;varying vec2 uv;uniform sampler2D tA,tB,sp;uniform float t,rA,rB,W,hA,hB,swing;
   const float PI=3.14159265;
   vec2 span(float row,float y){vec4 v=texture2D(sp,vec2((y+.5)/${H}.0,(row+.5)/${n}.0));return vec2(v.r*255.*256.+v.g*255.,v.b*255.*256.+v.a*255.)/16.;}
   void main(){float y=uv.y*${H}.0,x=uv.x*W;
@@ -365,7 +365,11 @@ function turnGL(canvas, imgs) {
    vec4 cyl=vec4(c*al,al);
    /* below the hem (wax drips, stand base) the cylinder model breaks down: blend to a plain dissolve of the two photos */
    float hem=mix(hA,hB,t),k=smoothstep(hem-70.,hem+10.,y);
-   if(k>0.){float sf=smoothstep(.3,.7,t);
+   if(k>0.){float sf=smoothstep(.22,.78,t);
+    // Pin the fringe at its seam. The centre stays rigid around the stand.
+    float lengthWeight=smoothstep(hem,hem+.15*${H}.0,y);
+    float outsideStand=smoothstep(.07,.19,abs(x-co)/W);
+    x-=swing*lengthWeight*outsideStand*(.8+.2*sin(x*.055));
     vec4 FA=texture2D(tA,vec2((x-co+cA)/W,uv.y)),FB=texture2D(tB,vec2((x-co+cB)/W,uv.y));
     vec4 fl=vec4(FA.rgb*FA.a,FA.a)*(1.-sf)+vec4(FB.rgb*FB.a,FB.a)*sf;
     cyl=mix(cyl,fl,k);}
@@ -389,11 +393,11 @@ function turnGL(canvas, imgs) {
   gl.uniform1i(U('tA'), 0); gl.uniform1i(U('tB'), 1); gl.uniform1i(U('sp'), 2); gl.uniform1f(U('W'), W);
   gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, spT);
   const size = () => { const r = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2); const h = Math.min(H, Math.round(r.height * dpr)); const w = Math.round(h * W / H); if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } gl.viewport(0, 0, canvas.width, canvas.height); };
-  return f => {
+  return (f, sway = 0) => {
     size(); const ff = ((f % n) + n) % n, i0 = Math.floor(ff) % n, i1 = (i0 + 1) % n, fr = ff - Math.floor(ff);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texs[i0]);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texs[i1]);
-    gl.uniform1f(U('t'), fr); gl.uniform1f(U('rA'), i0); gl.uniform1f(U('rB'), i1); gl.uniform1f(U('hA'), spans[i0].hem); gl.uniform1f(U('hB'), spans[i1].hem);
+    gl.uniform1f(U('swing'), sway); gl.uniform1f(U('t'), fr); gl.uniform1f(U('rA'), i0); gl.uniform1f(U('rB'), i1); gl.uniform1f(U('hA'), spans[i0].hem); gl.uniform1f(U('hB'), spans[i1].hem);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
 }
@@ -401,19 +405,32 @@ function startTurn(el, angles) {
   const imgs = [...el.querySelectorAll('.stage img')], n = imgs.length, label = el.querySelector('.angle b');
   const canvas = el.querySelector('canvas.gl');
   let a = 0, drag = null, idle = 2, raf, vel = 0, lastLab = '', gl = null, last = performance.now();
-  const SPEED = 0.24; // quarter-turns per second (≈17 s for a full turn)
+  const studio = el.classList.contains('tailoring-turn');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const SPEED = studio ? 0 : 0.18;
+  let previousAngle = a, sway = 0, swayVelocity = 0; // quarter-turns per second (≈17 s for a full turn)
   function fade() {
     const f = ((a % n) + n) % n, i0 = Math.floor(f), i1 = (i0 + 1) % n, m = f - i0;
     imgs.forEach((im, i) => { im.style.opacity = (i === i0 ? 1 - m : i === i1 ? m : 0).toFixed(3); im.style.transform = `scaleX(${(i === i0 ? 1 - 0.12 * m : i === i1 ? 0.88 + 0.12 * m : 1).toFixed(3)})`; });
   }
   function draw() {
-    if (gl) gl(a); else fade();
+    if (gl) gl(a, studio || reduced.matches ? 0 : sway); else fade();
     const f = ((a % n) + n) % n, lab = t(angles[Math.round(f) % n]);
     if (lab !== lastLab) { label.textContent = lab; lastLab = lab; }
   }
   function loop(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    if (!drag) { idle += dt; const sp = SPEED * Math.min(1, Math.max(0, idle - 1) / 1.2); a += sp * dt + vel; vel *= Math.pow(0.9, dt * 60); }
+    if (!drag) {
+      idle += dt;
+      const speed = reduced.matches ? 0 : SPEED * Math.min(1, Math.max(0, idle - 1) / 1.2);
+      a += (speed + vel) * dt;
+      vel *= Math.exp(-5 * dt);
+    }
+    const angularSpeed = (a - previousAngle) / Math.max(dt, .001);
+    previousAngle = a;
+    const target = Math.max(-12, Math.min(12, -angularSpeed * 7));
+    swayVelocity += ((target - sway) * 45 - swayVelocity * 8) * dt;
+    sway += swayVelocity * dt;
     draw(); raf = requestAnimationFrame(loop);
   }
   const ready = () => Promise.all(imgs.map(im => im.complete && im.naturalWidth ? Promise.resolve() : new Promise(r => { im.onload = r; im.onerror = r; }))) ;
@@ -422,11 +439,14 @@ function startTurn(el, angles) {
     try { gl = turnGL(canvas, imgs); } catch (e) { gl = null; }
     if (gl) { el.classList.add('gl-on'); draw(); }
   });
-  el.addEventListener('pointerdown', e => { if (e.target.closest('a')) return; e.stopPropagation(); drag = { x: e.clientX, a, lx: e.clientX }; idle = 0; vel = 0; el.setPointerCapture(e.pointerId); el.classList.add('drag'); });
-  el.addEventListener('pointermove', e => { if (!drag) return; a = drag.a - (e.clientX - drag.x) / 160; vel = -(e.clientX - drag.lx) / 160 * 0.5; drag.lx = e.clientX; });
+  el.addEventListener('pointerdown', e => { if (e.target.closest('a, button')) return; e.stopPropagation(); drag = { x: e.clientX, a, lx: e.clientX, time: performance.now() }; idle = 0; vel = 0; el.setPointerCapture(e.pointerId); el.classList.add('drag'); });
+  el.addEventListener('pointermove', e => { if (!drag) return; a = drag.a - (e.clientX - drag.x) / 160; const now = performance.now();
+    vel = Math.max(-3, Math.min(3, -(e.clientX - drag.lx) / 160 / Math.max(.012, (now - drag.time) / 1000)));
+    drag.time = now; drag.lx = e.clientX; });
   const end = () => { drag = null; idle = 0; el.classList.remove('drag'); };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
-  el.setAngle = v => { a = v; idle = -1e9; };
+  el.setAngle = v => { a = v; vel = 0; idle = -1e9; draw(); };
+  el.getAngle = () => ((a % n) + n) % n;
   raf = requestAnimationFrame(loop);
   cleanup.push(() => cancelAnimationFrame(raf));
 }
@@ -470,6 +490,51 @@ function renderIndex() {
 }
 
 /* ---------- SERIES ---------- */
+const viewText = {
+  title: {en:'Tailoring in the round',zh:'环看成衣',es:'Sastrería en 360°',fr:'Tailleur à 360°',it:'Sartoria a 360°'},
+  hint: {en:'Drag to rotate the jacket and skirt. Select a photograph to inspect the details.',zh:'左右拖动，环看西装与裙装。点开实拍照片，查看剪裁细节。',es:'Arrastra para girar el conjunto. Abre la fotografía para ver los detalles.',fr:'Faites glisser pour tourner le tailleur. Ouvrez la photo pour voir les détails.',it:'Trascina per ruotare il completo. Apri la foto per vedere i dettagli.'},
+  photo: {en:'View photograph',zh:'查看实拍大图',es:'Ver fotografía',fr:'Voir la photo',it:'Apri la foto'},
+  previous:{en:'Previous',zh:'上一张',es:'Anterior',fr:'Précédent',it:'Precedente'},
+  next:{en:'Next',zh:'下一张',es:'Siguiente',fr:'Suivant',it:'Successiva'}
+};
+const tailoringAngles = [
+  {en:'Front',zh:'正面',es:'Frente',fr:'Face',it:'Davanti'},
+  {en:'Side I',zh:'侧面一',es:'Perfil I',fr:'Profil I',it:'Lato I'},
+  {en:'Back',zh:'背面',es:'Espalda',fr:'Dos',it:'Dietro'},
+  {en:'Side II',zh:'侧面二',es:'Perfil II',fr:'Profil II',it:'Lato II'}
+];
+function tailoringSection() {
+  const frames = tailoringAngles.map((angle,i) => `<img src="media/tailoring-view-${i}.webp" alt="${esc(t(angle))}" style="opacity:${i === 0 ? 1 : 0}">`).join('');
+  return `<section class="blk tailoring"><div class="blk-head"><h2>${t(viewText.title)}</h2><p>${t(viewText.hint)}</p></div>
+    <div class="tailoring-panel"><div class="turn tailoring-turn"><div class="stage">${frames}</div><canvas class="gl" aria-hidden="true"></canvas><div class="angle"><b></b></div></div></div>
+    <div class="turn-controls"><button type="button" data-step="-1" aria-label="${t(viewText.previous)}">‹</button><button type="button" data-photo>${t(viewText.photo)}</button><button type="button" data-step="1" aria-label="${t(viewText.next)}">›</button></div></section>`;
+}
+function bindTailoring() {
+  const el = app.querySelector('.tailoring-turn');
+  startTurn(el,tailoringAngles);
+  for (const btn of app.querySelectorAll('[data-step]')) btn.onclick = () => el.setAngle(Math.round(el.getAngle()) + Number(btn.dataset.step));
+  app.querySelector('[data-photo]').onclick = () => openLB(tailoringAngles.map((angle,i) => ['tailoring-detail-'+i,angle]),Math.round(el.getAngle()) % 4);
+}
+function bindDrapingRail() {
+  const rail = app.querySelector('.drape-rail');
+  if (!rail) return;
+  const [prev,next] = rail.nextElementSibling.querySelectorAll('button');
+  const counter = rail.nextElementSibling.querySelector('output');
+  const step = () => rail.children[1].offsetLeft - rail.children[0].offsetLeft;
+  const move = direction => rail.scrollBy({left:direction*step(),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+  prev.onclick = () => move(-1);
+  next.onclick = () => move(1);
+  const update = () => {
+    prev.disabled = rail.scrollLeft < 2;
+    next.disabled = rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 2;
+    const first = 1 + Math.round(rail.scrollLeft / step());
+    const last = Math.min(rail.children.length,first + Math.max(1,Math.floor((rail.clientWidth+8)/step())) - 1);
+    counter.textContent = (first === last ? first : first+'–'+last)+' / '+rail.children.length;
+  };
+  rail.addEventListener('scroll',update,{passive:true});
+  const observer = new ResizeObserver(update); observer.observe(rail); cleanup.push(() => observer.disconnect());
+  update();
+}
 function renderSeries(id) {
   const s = byId(id); if (!s) return renderIndex();
   const p = sp(s);
@@ -500,6 +565,7 @@ function renderSeries(id) {
     if (editing) html += addSecBtn(p, j);
     html += block(b, s, `${p}.blocks.${j}`);
   });
+  if (id === 'studio' && !editing) html += tailoringSection();
   if (editing) html += addSecBtn(p, s.blocks.length);
   const sphTitle = s.sphereTitle ? p + '.sphereTitle' : 'ui.process';
   if (editing) html += `<section class="blk"><div class="blk-head">${tx(p + '.sphereTitle', 'h2', '', t(C.ui.process))}<p>${E('sphere')}</p></div>${elist(p + '.sphere', 'key', [], 'small')}</section>`;
@@ -517,6 +583,8 @@ function renderSeries(id) {
   if (!editing) {
     if (s.sphere && s.sphere.length) startSphere(document.getElementById('sphere'), s.sphere);
     app.querySelectorAll('.seq').forEach(startSeq);
+    if (id === 'studio') bindTailoring();
+    if (id === 'halston') bindDrapingRail();
   }
   if (s.theme && s.theme.gradient && !editing) startGradient(s.theme);
   startProgress();
@@ -593,6 +661,11 @@ function block(b, s, bp) {
     }
     case 'drape': {
       const items = b.items.map(k => [k, null]); const g = group(items);
+      if (s.id === 'halston') {
+        const cards = items.map((it,i) => fig(it[0],null,g,i,{big:true})).join('');
+        return wrap(head(b,bp) + `<div class="drape-rail" tabindex="0" role="region" aria-label="${esc(t(b.h))}">${cards}</div>
+          <div class="rail-controls"><button type="button" aria-label="${esc(t(viewText.previous))}">‹</button><output>1 / ${items.length}</output><button type="button" aria-label="${esc(t(viewText.next))}">›</button></div>`);
+      }
       return wrap(head(b, bp) + `<div class="drape">${items.map((it, i) => fig(it[0], null, g, i)).join('')}</div>`);
     }
     case 'journey': {
