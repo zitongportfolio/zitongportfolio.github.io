@@ -225,7 +225,7 @@ function renderHome() {
   <section class="home">
     <div class="void" id="void" aria-label="${esc(ui('galleryHint'))}"></div>
     <h1 class="home-name" aria-label="${esc(C.name)}">${name.map((w, wi) => `<span class="w">${[...w].map((ch, ci) => `<i style="--d:${(wi * 6 + ci) * 45}ms">${esc(ch)}</i>`).join('')}</span>`).join('')}<small>${esc(ui('role'))}</small></h1>
-    <div class="turn" id="turn" role="img" aria-label="${esc(ui('dressCap'))}">
+    <div class="turn" id="turn"${H.stand === false ? ' data-nostand' : ''}${(H.lower || []).length ? ` data-lower='${esc(JSON.stringify({ src: H.lower.map(big), garment: (H.garment || []).map(big), angles: H.lowerAngles || H.lower.map((_, i) => i * frames.length / H.lower.length) }))}'` : ''} role="img" aria-label="${esc(ui('dressCap'))}">
       <div class="floor"></div>
       <div class="stage">${frames.map((k, i) => `<img src="${esc(big(k))}" alt="" ${i ? '' : 'fetchpriority="high"'} crossorigin="anonymous">`).join('')}<canvas class="gl" aria-hidden="true"></canvas></div>
       <a class="angle" href="${link('c/' + (H.link || 'solstiss'))}"><b></b><span>${esc(ui('dressCap'))}</span></a>
@@ -257,7 +257,7 @@ function startVoid(el) {
     return { a, yaw: yaw * Math.PI / 180, pitch: pitch * Math.PI / 180, dist, r: ratio(k) };
   });
   let cy = 0.4, cp = 0, vy = 0, vp = 0, drag = null, moved = 0, last = performance.now(), mx = 0, my = 0;
-  const compactGallery = matchMedia("(max-width:760px)");
+  const compactGallery = { matches: false }; // keep the floating gallery alive at every width
   function frame(now) {
     if (compactGallery.matches) { last = now; raf = requestAnimationFrame(frame); return; }
     const dt = Math.min(50, now - last); last = now;
@@ -305,16 +305,155 @@ function startVoid(el) {
 /* 360° turn. Four photographed views are re-projected onto a rotating cylinder in a
    WebGL shader, so every in-between angle is synthesised and the dress turns continuously.
    Falls back to a cross-fade if WebGL or the image data is unavailable. */
+/* dress-form profile measured from the four photographs: half-width, front depth, back depth every 10px from the neck down */
+function formProfile() {
+  const Y0 = 140, D = 10;
+  const A = [39.0, 39.4, 39.8, 40.2, 40.6, 51.2, 77.3, 102.2, 127.5, 151.5, 170.0, 179.7, 183.2, 184.7, 185.4, 185.8, 186.0, 186.0, 185.7, 185.2, 184.5, 183.7, 182.5, 180.7, 178.5, 176.2, 174.1, 172.2, 170.5, 168.8, 167.5, 166.8, 166.5, 166.1, 165.2, 163.1, 160.5, 157.8, 155.5, 153.8, 152.5, 151.3, 150.4, 150.0];
+  const F = [39.0, 39.4, 39.8, 40.2, 40.6, 44.9, 48.4, 52.4, 56.6, 60.8, 65.0, 69.4, 74.0, 78.7, 83.2, 87.4, 91.2, 94.5, 97.2, 99.1, 100.5, 102.0, 104.0, 106.8, 110.2, 114.0, 118.0, 122.0, 125.9, 129.5, 132.8, 135.5, 137.7, 139.4, 140.5, 140.9, 140.8, 140.4, 139.8, 139.1, 138.4, 137.6, 137.0, 136.5];
+  const B = [39.0, 39.4, 39.8, 40.2, 40.6, 51.6, 60.0, 69.6, 79.4, 88.4, 96.2, 102.7, 108.1, 112.8, 116.9, 120.6, 123.8, 126.7, 129.4, 131.8, 133.9, 136.0, 138.0, 140.0, 141.9, 143.7, 145.2, 146.5, 147.4, 148.0, 148.4, 148.5, 148.4, 148.0, 147.4, 146.5, 145.4, 144.3, 143.1, 142.1, 141.0, 140.1, 139.2, 138.6];
+  const seg = (P, k) => { const p0 = P[Math.max(0, k - 1)], p1 = P[k], p2 = P[Math.min(P.length - 1, k + 1)], p3 = P[Math.min(P.length - 1, k + 2)];
+    return [p1, 0.5 * (p2 - p0), 0.5 * (2 * p0 - 5 * p1 + 4 * p2 - p3), 0.5 * (-p0 + 3 * p1 - 3 * p2 + p3)].map(v => v.toFixed(3)); };
+  let s = 'vec3 prof(float y){float k=clamp((y-' + Y0 + '.)/' + D + '.,0.,' + (A.length - 1.001) + '),t=fract(k);';
+  for (let k = 0; k < A.length - 1; k++) {
+    const a = seg(A, k), f = seg(F, k), b = seg(B, k);
+    s += (k ? 'else ' : '') + 'if(k<' + (k + 1) + '.)return vec3(' + a[0] + ',' + f[0] + ',' + b[0] + ')+t*(vec3(' + a[1] + ',' + f[1] + ',' + b[1] + ')+t*(vec3(' + a[2] + ',' + f[2] + ',' + b[2] + ')+t*vec3(' + a[3] + ',' + f[3] + ',' + b[3] + ')));';
+  }
+  return s + 'return vec3(' + A[A.length - 1] + '.,' + F[F.length - 1] + '.,' + B[B.length - 1] + '.);}';
+}
+/* Home dress: the bodice and skirt come from the four studio photographs; the lace and wax fringe below the hem
+   come from a five-angle lace layer and hang from the hem with spring physics (they trail behind the turn,
+   swing out when it spins and settle back when it stops). */
+function turnGL2(canvas, imgs, low, lowAng, garm) {
+  const gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false });
+  if (!gl) return null;
+  const n = imgs.length, m = low.length, W = imgs[0].naturalWidth, H = imgs[0].naturalHeight, all = imgs.concat(low);
+  if (all.some(im => im.naturalWidth !== W || im.naturalHeight !== H)) return null;
+  const spans = all.map(turnSpans); if (spans.some(s => !s)) return null;
+  const ROWS = n + m, STEP = 2 * Math.PI / n;
+  const form3d = !!(garm && garm.length === n && garm.every(g => g && g.naturalWidth === W && g.naturalHeight === H));
+  const vs = 'attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}';
+  const FORMPROF = formProfile();
+  const fs = `precision highp float;varying vec2 uv;
+  uniform sampler2D tA,tB,tC,tD,sp;uniform float t,rA,rB,hA,hB,t2,rC,rD,hC,hD,st2,lag1,lag2,flare,tm,ang,form;
+  const float PI=3.14159265,W=${W}.0,H=${H}.0,ST=${STEP.toFixed(6)};
+  /* the dress form itself, modelled in 3D so its neck and shoulders turn as one solid shape */
+  const float FX=549.5,VB=-58.;
+  ${FORMPROF}
+  vec3 rad(float y){if(y<140.)return vec3(43.);return prof(y);}   /* half-width, front depth, back depth (from the photos) */
+  float hsh(vec3 p){return fract(sin(dot(floor(p),vec3(12.9898,78.233,37.719)))*43758.5453);}
+  vec4 dressForm(float x,float y){
+   if(y<128.||y>540.)return vec4(0.);
+   vec3 P=rad(y),P0=rad(y-1.),P1=rad(y+1.);
+   float A=P.x,B=(P.y+P.z)*.5,vc=(P.y-P.z)*.5,dA=(P1.x-P0.x)*.5,dB=(P1.y+P1.z-P0.y-P0.z)*.25,dvc=(P1.y-P1.z-P0.y+P0.z)*.25;
+   float c=cos(ang),s=sin(ang),xp=x-FX;
+   /* cross-section: an ellipse whose centre sits towards the back (v<0 is the back) */
+   float ox=vc*s,oz=vc*c;                                   /* ellipse centre in view space */
+   float xq=xp-ox,sil=sqrt(A*A*c*c+B*B*s*s),cov=clamp(sil-abs(xq)+.5,0.,1.);
+   if(cov<=0.)return vec4(0.);
+   float qa=s*s/(A*A)+c*c/(B*B),qb=2.*xq*(-c*s/(A*A)+s*c/(B*B)),qc=xq*xq*(c*c/(A*A)+s*s/(B*B))-1.;
+   float zq=(-qb+sqrt(max(qb*qb-4.*qa*qc,0.)))/(2.*qa);
+   float u=xq*c-zq*s,w=xq*s+zq*c,v=w+vc;
+   vec3 g=vec3(2.*u/(A*A),-2.*u*u*dA/(A*A*A)-2.*w*w*dB/(B*B*B)-2.*w*dvc/(B*B),2.*w/(B*B));
+   vec3 nrm=normalize(vec3(g.x*c+g.z*s,g.y,-g.x*s+g.z*c));
+   vec3 L=normalize(vec3(-.35,-.6,.75));
+   float dif=max(dot(nrm,L),0.),spec=pow(max(dot(reflect(-L,nrm),vec3(0.,0.,1.)),0.),14.);
+   vec3 base=vec3(.90,.875,.84);
+   float tex=(hsh(vec3(u,y,v)*.9)-.5)*.028+(hsh(vec3(u,y,v)*.22)-.5)*.02;
+   vec3 col=base*(.50+.52*dif)*(.86+.14*max(nrm.z,0.))+.03*spec+tex;
+   if(y<140.)col*=.93-.10*exp(-pow((y-128.5)/1.2,2.))-.12*exp(-pow((y-139.5)/1.1,2.));
+   /* arm plates on both sides, set a little towards the back */
+   float pd=length(vec2((v-VB)/46.,(y-302.)/68.));
+   vec2 gn=normalize(g.xz);float side=smoothstep(.72,.9,abs(gn.x));
+   float pl=side*(1.-smoothstep(.96,1.,pd));
+   float sd=min(min(abs(u),abs(abs(u)-.42*A)),abs(abs(u)-.98*A)*3.);
+   col*=1.-.07*smoothstep(1.6,.3,sd/max(.2,abs(nrm.z)+.25))*smoothstep(190.,215.,y)*(1.-side);
+   col=mix(col,col*vec3(.80,.81,.82),pl);
+   col*=1.-.10*side*exp(-pow((pd-1.)*28.,2.));
+   float a=cov*(1.-smoothstep(470.,530.,y));
+   return vec4(col*a,a);}
+  vec2 span(float row,float y){vec4 v=texture2D(sp,vec2((clamp(y,0.,H-1.)+.5)/H,(row+.5)/${ROWS}.0));return vec2(v.r*255.*256.+v.g*255.,v.b*255.*256.+v.a*255.)/16.;}
+  vec4 pair(sampler2D X,sampler2D Y,float rX,float rY,float x,float y,float co,float ro,float stp,float tt,float du){
+   vec2 a=span(rX,y),b=span(rY,y);
+   float cA=(a.x+a.y)*.5,ra=max((a.y-a.x)*.5,1.),cB=(b.x+b.y)*.5,rb=max((b.y-b.x)*.5,1.);
+   float s=(x-co)/ro,sc=clamp(s,-1.,1.),res=(s-sc)*ro;bool o=abs(res)>.001;
+   float th=asin(sc)+du-tt*stp,uA=th,uB=th+stp;
+   float xA=o?cA+ra*sign(res)+res*ra/ro:cA+ra*sin(clamp(uA,-PI*.5,PI*.5));
+   float xB=o?cB+rb*sign(res)+res*rb/ro:cB+rb*sin(clamp(uB,-PI*.5,PI*.5));
+   float wA=(o?.3:(abs(uA)<=PI*.5+.001?cos(uA)*cos(uA)+1e-4:0.))*(1.-tt);
+   float wB=(o?.3:(abs(uB)<=PI*.5+.001?cos(uB)*cos(uB)+1e-4:0.))*tt;
+   vec4 A=texture2D(X,vec2(xA/W,y/H)),B=texture2D(Y,vec2(xB/W,y/H));
+   float den=wA*A.a+wB*B.a;
+   return vec4((wA*A.rgb*A.a+wB*B.rgb*B.a)/max(den,1e-6),den/max(wA+wB,1e-6));}
+  void main(){float y=uv.y*H,x=uv.x*W;
+   vec2 a=span(rA,y),b=span(rB,y);float e=.5-.5*cos(PI*t);
+   float Lo=mix(a.x,b.x,e),Ro=mix(a.y,b.y,e),co=(Lo+Ro)*.5,ro=max((Ro-Lo)*.5,1.);
+   float hem=mix(hA,hB,t);
+   vec4 up=pair(tA,tB,rA,rB,x,y,co,ro,ST,t,0.);
+   float mU=1.-smoothstep(hem+4.,hem+34.,y);
+   vec4 col=vec4(up.rgb*up.a*mU,up.a*mU);
+   if(form>.5){vec4 fm=dressForm(x,y);col+=fm*(1.-col.a);}
+   float kL=smoothstep(hem-34.,hem-6.,y);
+   if(kL>0.){
+    /* how far down the fringe this pixel is: 0 at the hem, 1 about a strand-length below */
+    float d=clamp((y-hem)/460.,0.,1.3),p=pow(d,1.45);
+    float g=asin(clamp((x-co)/ro,-1.,1.))-ang;                       /* angle on the garment, so variation travels with it */
+    float nz=.6*sin(g*9.+1.3)+.4*sin(g*23.+4.1);
+    float du=mix(lag1,lag2,.5+.5*nz)*p+.010*sin(tm*1.6+g*7.)*p;      /* trail behind the turn + a slight idle drift */
+    float fl=1.+flare*p*(.85+.15*nz);                                  /* swing outward when spinning */
+    float hemL=mix(hC,hD,t2),yl=hemL+(y-hem)*(1.+.55*(fl-1.));         /* swung strands rise a little */
+    vec4 lo=pair(tC,tD,rC,rD,x,yl,co,ro*fl,st2,t2,du);
+    float la=lo.a*kL;
+    col+=vec4(lo.rgb*la,la)*(1.-col.a);}
+   gl_FragColor=col;}`;
+  const sh = (ty, src) => { const o = gl.createShader(ty); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
+  const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr);
+  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return null;
+  gl.useProgram(pr);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const tex = (src, w, h, data) => { const tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, data ? gl.NEAREST : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, data ? gl.NEAREST : gl.LINEAR);
+    if (data) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); return tx; };
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  const texs = (form3d ? garm.concat(low) : all).map(im => tex(im));
+  const sd = new Uint8Array(H * ROWS * 4);
+  spans.forEach((s, r) => { for (let y = 0; y < H; y++) { const l = Math.min(65535, Math.max(0, Math.round(s.L[y] * 16))), rr = Math.min(65535, Math.max(0, Math.round(s.R[y] * 16))), o = (r * H + y) * 4; sd[o] = l >> 8; sd[o + 1] = l & 255; sd[o + 2] = rr >> 8; sd[o + 3] = rr & 255; } });
+  const spT = tex(null, H, ROWS, sd);
+  const U = k => gl.getUniformLocation(pr, k);
+  ['tA', 'tB', 'tC', 'tD', 'sp'].forEach((k, i) => gl.uniform1i(U(k), i));
+  gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, spT);
+  /* the lace layer's own angles, in quarter-turns, sorted and wrapped round once */
+  const la = lowAng.map(Number), lw = la.concat([la[0] + n]);
+  const size = () => { const r = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2); const h = Math.min(H, Math.round(r.height * dpr)); const w = Math.round(h * W / H); if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } gl.viewport(0, 0, canvas.width, canvas.height); };
+  const draw = (f, ph = {}) => {
+    size(); const ff = ((f % n) + n) % n, i0 = Math.floor(ff) % n, i1 = (i0 + 1) % n, fr = ff - Math.floor(ff);
+    let q = ff; if (q < la[0]) q += n;
+    let j = 0; while (j < m - 1 && q >= lw[j + 1]) j++;
+    const j1 = (j + 1) % m, seg = lw[j + 1] - lw[j], t2 = Math.min(1, Math.max(0, (q - lw[j]) / seg));
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texs[i0]);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texs[i1]);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, texs[n + j]);
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, texs[n + j1]);
+    const u = (k, v) => gl.uniform1f(U(k), v);
+    u('t', fr); u('rA', i0); u('rB', i1); u('hA', spans[i0].hem); u('hB', spans[i1].hem);
+    u('t2', t2); u('rC', n + j); u('rD', n + j1); u('hC', spans[n + j].hem); u('hD', spans[n + j1].hem); u('st2', seg * STEP);
+    u('form', form3d ? 1 : 0); u('lag1', ph.lag1 || 0); u('lag2', ph.lag2 || 0); u('flare', ph.flare || 0); u('tm', ph.time || 0); u('ang', ff * STEP);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  };
+  draw.physics = true;
+  return draw;
+}
 function turnSpans(img) {
   const W = img.naturalWidth, H = img.naturalHeight, cv = document.createElement('canvas');
   cv.width = W; cv.height = H; const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(img, 0, 0);
   const d = cx.getImageData(0, 0, W, H).data;
   let L = new Float32Array(H).fill(NaN), R = new Float32Array(H).fill(NaN);
   const solid = new Int32Array(W + 1);
-  const sol = new Float32Array(H), op = new Uint8Array(W);
+  const sol = new Float32Array(H), warmF = new Float32Array(H), op = new Uint8Array(W), warmC = new Int32Array(W + 1);
   for (let y = 0; y < H; y++) {
     let n = 0; const row = y * W * 4;
-    for (let x = 0; x < W; x++) { const v = d[row + x * 4 + 3] > 89; op[x] = v; n += v; solid[x + 1] = solid[x] + (d[row + x * 4 + 3] > 204 ? 1 : 0); }
+    for (let x = 0; x < W; x++) { const v = d[row + x * 4 + 3] > 89; op[x] = v; n += v; solid[x + 1] = solid[x] + (d[row + x * 4 + 3] > 204 ? 1 : 0); warmC[x + 1] = warmC[x] + (d[row + x * 4 + 3] > 204 && d[row + x * 4] - d[row + x * 4 + 2] > 28 ? 1 : 0); }
     if (n > 2) {
       const lo = Math.max(1, Math.round(n * 0.005)), hi = Math.max(1, Math.round(n * 0.995));
       let c = 0, l = -1, r = -1;
@@ -323,7 +462,7 @@ function turnSpans(img) {
     }
     sol[y] = 0; L[y] = L[y]; // filled later
     op.fill(0);
-    if (n > 2) sol[y] = (solid[R[y] + 1] - solid[L[y]]) / Math.max(1, R[y] - L[y] + 1);
+    if (n > 2) { sol[y] = (solid[R[y] + 1] - solid[L[y]]) / Math.max(1, R[y] - L[y] + 1); warmF[y] = (warmC[R[y] + 1] - warmC[L[y]]) / Math.max(1, R[y] - L[y] + 1); }
   }
   const ys = []; for (let y = 0; y < H; y++) if (!isNaN(L[y])) ys.push(y);
   if (!ys.length) return null;
@@ -332,31 +471,40 @@ function turnSpans(img) {
   const med = (A, w) => { const o = new Float32Array(H), h = w >> 1, buf = []; for (let y = 0; y < H; y++) { buf.length = 0; for (let k = Math.max(0, y - h); k <= Math.min(H - 1, y + h); k++) buf.push(A[k]); buf.sort((p, q) => p - q); o[y] = buf[buf.length >> 1]; } return o; };
   const gau = (A, sg) => { const r = Math.ceil(sg * 3), k = []; let ks = 0; for (let i = -r; i <= r; i++) { const v = Math.exp(-i * i / (2 * sg * sg)); k.push(v); ks += v; } const o = new Float32Array(H); for (let y = 0; y < H; y++) { let a = 0; for (let i = -r; i <= r; i++) a += A[Math.min(H - 1, Math.max(0, y + i))] * k[i + r]; o[y] = a / ks; } return o; };
   L = gau(med(L, 61), 10); R = gau(med(R, 61), 10);
-  const sm = med(sol, 25); let hem = H - 1;
-  for (let y = Math.floor(H * 0.55); y < H; y++) if (sm[y] < 0.55) { hem = y; break; }
+  const sm = med(sol, 25), wm = med(warmF, 25); let hem = H - 1;
+  /* a warm-coloured garment (the Solstiss lace dress): the hem is where the beige skirt ends, so the pale
+     wax fringe and lace underlayer below it all hang from one circle */
+  let warmBody = 0; for (let y = Math.floor(H * 0.3); y < Math.floor(H * 0.55); y++) warmBody += wm[y]; warmBody /= Math.max(1, Math.floor(H * 0.25));
+  if (warmBody > 0.3) { for (let y = Math.floor(H * 0.55); y < H; y++) if (wm[y] < 0.35) { hem = y; break; } }
+  else for (let y = Math.floor(H * 0.55); y < H; y++) if (sm[y] < 0.55) { hem = y; break; }
+  const L0 = L[hem], R0 = R[hem];
   for (let y = 0; y < H; y++) {
-    if (y >= hem) { L[y] = L[hem]; R[y] = R[hem]; }
-    const f = 1 - 0.7 * Math.min(1, Math.max(0, (y - hem) / Math.max(H - hem, 1) * 1.8)), c = (L[y] + R[y]) / 2, r = (R[y] - L[y]) / 2;
+    if (y >= hem) { L[y] = L0; R[y] = R0; }
+    else if (y > hem - 70) { const q = (y - (hem - 70)) / 70, s2 = q * q * (3 - 2 * q); L[y] += (L0 - L[y]) * s2; R[y] += (R0 - R[y]) * s2; }
+    const f = 1, c = (L[y] + R[y]) / 2, r = (R[y] - L[y]) / 2;
     L[y] = c - r * f; R[y] = c + r * f;
   }
-  return { L, R, W, H, hem };
+  /* how much of what hangs below the hem is dark (a stand / plastic base) rather than pale fringe */
+  let lowN = 0, lowDark = 0;
+  for (let y = hem; y < H; y += 2) for (let x = 0; x < W; x += 2) { const o = (y * W + x) * 4; if (d[o + 3] > 150) { lowN++; if (d[o] + d[o + 1] + d[o + 2] < 330) lowDark++; } }
+  return { L, R, W, H, hem, darkLow: lowDark / Math.max(1, lowN) };
 }
-function turnGL(canvas, imgs) {
+function turnGL(canvas, imgs, bases, noStand = false) {
   const gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false });
   if (!gl) return null;
   const n = imgs.length, W = imgs[0].naturalWidth, H = imgs[0].naturalHeight;
   if (imgs.some(im => im.naturalWidth !== W || im.naturalHeight !== H)) return null;
   const spans = imgs.map(turnSpans); if (spans.some(s => !s)) return null;
   const vs = 'attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}';
-  const fs = `precision highp float;varying vec2 uv;uniform sampler2D tA,tB,sp;uniform float t,rA,rB,W,hA,hB,swing;
-  const float PI=3.14159265;
+  const fs = `precision highp float;varying vec2 uv;uniform sampler2D tA,tB,sp,bA,bB;uniform float t,rA,rB,W,hA,hB,swing,hasBase,noStand,bcA,brA,bcB,brB;
+  const float PI=3.14159265,ST=${(2 * Math.PI / n).toFixed(6)};/* angle between neighbouring views */
   vec2 span(float row,float y){vec4 v=texture2D(sp,vec2((y+.5)/${H}.0,(row+.5)/${n}.0));return vec2(v.r*255.*256.+v.g*255.,v.b*255.*256.+v.a*255.)/16.;}
   void main(){float y=uv.y*${H}.0,x=uv.x*W;
    vec2 a=span(rA,y),b=span(rB,y);float e=.5-.5*cos(PI*t);
    float Lo=mix(a.x,b.x,e),Ro=mix(a.y,b.y,e),co=(Lo+Ro)*.5,ro=max((Ro-Lo)*.5,1.);
    float cA=(a.x+a.y)*.5,ra=max((a.y-a.x)*.5,1.),cB=(b.x+b.y)*.5,rb=max((b.y-b.x)*.5,1.);
    float s=(x-co)/ro,sc=clamp(s,-1.,1.),res=(s-sc)*ro;bool o=abs(res)>.001;
-   float uo=asin(sc),th=uo-t*PI*.5,uA=th,uB=th+PI*.5;
+   float uo=asin(sc),th=uo-t*ST,uA=th,uB=th+ST;
    float xA=o?cA+ra*sign(res)+res*ra/ro:cA+ra*sin(clamp(uA,-PI*.5,PI*.5));
    float xB=o?cB+rb*sign(res)+res*rb/ro:cB+rb*sin(clamp(uB,-PI*.5,PI*.5));
    float wA=(o?.3:(abs(uA)<=PI*.5+.001?cos(uA)*cos(uA)+1e-4:0.))*(1.-t);
@@ -365,21 +513,40 @@ function turnGL(canvas, imgs) {
    float den=wA*A.a+wB*B.a,al=den/max(wA+wB,1e-6);
    vec3 c=(wA*A.rgb*A.a+wB*B.rgb*B.a)/max(den,1e-6);
    vec4 cyl=vec4(c*al,al);
-   /* below the hem (wax drips, stand base) the cylinder model breaks down: blend to a plain dissolve of the two photos */
-   float hem=mix(hA,hB,t),k=smoothstep(hem-70.,hem+10.,y);
-   if(k>0.){float sf=smoothstep(.22,.78,t);
-    // Pin the fringe at its seam. The centre stays rigid around the stand.
-    float lengthWeight=smoothstep(hem,hem+.15*${H}.0,y);
-    float outsideStand=smoothstep(.07,.19,abs(x-co)/W);
-    x-=swing*lengthWeight*outsideStand*(.8+.2*sin(x*.055));
-    vec4 FA=texture2D(tA,vec2((x-co+cA)/W,uv.y)),FB=texture2D(tB,vec2((x-co+cB)/W,uv.y));
-    vec4 fl=vec4(FA.rgb*FA.a,FA.a)*(1.-sf)+vec4(FB.rgb*FB.a,FB.a)*sf;
-    // Preserve the coverage of isolated threads between the two real views.
-    float coverage = max(FA.a*(1.-smoothstep(.35,.85,t)), FB.a*smoothstep(.15,.65,t));
-    float threadAlpha = max(fl.a,coverage);
-    fl.rgb *= threadAlpha/max(fl.a,.0001);
-    fl.a = threadAlpha;
-    cyl=mix(cyl,fl,k);}
+   /* Below the hem: the wax fringe hangs from the hem and turns with it on the same circle, so every thread
+      stays straight and keeps its full opacity; the dark stand base does not turn and simply dissolves in place. */
+   float hem=mix(hA,hB,t),k=smoothstep(hem-12.,hem+36.,y);
+   if(k>0.){
+    float wn=wA+wB,ka=clamp(wA/max(wn,1e-6)*1.7,0.,1.),kb=clamp(wB/max(wn,1e-6)*1.7,0.,1.);
+    float sf=smoothstep(.3,.7,t);
+    float fxA=(x-co+cA)/W,fxB=(x-co+cB)/W;
+    float mA,mB,ba;vec3 bc;
+    if(hasBase>.5){
+     /* separate layers: everything except the stand turns with the hem; the stand (its own image) stays put */
+     float sA=texture2D(bA,vec2(xA/W,uv.y)).a,sB=texture2D(bB,vec2(xB/W,uv.y)).a;
+     mA=max(A.a-sA,0.)*ka;mB=max(B.a-sB,0.)*kb;
+     /* the stand turns too, on its own smaller circle */
+     float bco=mix(bcA,bcB,e),bro=max(mix(brA,brB,e),1.);
+     float bs=clamp((x-bco)/bro,-1.,1.),bu=asin(bs)-t*ST,bvA=bu,bvB=bu+ST;
+     float gxA=bcA+brA*sin(clamp(bvA,-PI*.5,PI*.5))+(x-bco-bro*bs)*brA/bro,gxB=bcB+brB*sin(clamp(bvB,-PI*.5,PI*.5))+(x-bco-bro*bs)*brB/bro;
+     float gwA=(abs(bvA)<=PI*.5+.001?cos(bvA)*cos(bvA)+1e-4:0.)*(1.-t),gwB=(abs(bvB)<=PI*.5+.001?cos(bvB)*cos(bvB)+1e-4:0.)*t,gw=max(gwA+gwB,1e-6);
+     vec4 GA=texture2D(bA,vec2(gxA/W,uv.y)),GB=texture2D(bB,vec2(gxB/W,uv.y));
+     float gA=GA.a*clamp(gwA/gw*1.6,0.,1.),gB=GB.a*clamp(gwB/gw*1.6,0.,1.);
+     ba=max(gA,gB);bc=(GA.rgb*gA+GB.rgb*gB)/max(gA+gB,1e-6);
+    }else if(noStand>.5){
+     /* no stand in these views: everything below the hem is fringe and turns with it */
+     mA=A.a*ka;mB=B.a*kb;ba=0.;bc=vec3(0.);
+    }else{
+     float lA=dot(A.rgb,vec3(.333)),lB=dot(B.rgb,vec3(.333));
+     mA=A.a*ka*smoothstep(.40,.52,lA);mB=B.a*kb*smoothstep(.40,.52,lB);
+     vec4 FA=texture2D(tA,vec2(fxA,uv.y)),FB=texture2D(tB,vec2(fxB,uv.y));
+     float dA=FA.a*(1.-smoothstep(.40,.52,dot(FA.rgb,vec3(.333)))),dB=FB.a*(1.-smoothstep(.40,.52,dot(FB.rgb,vec3(.333))));
+     ba=dA*(1.-sf)+dB*sf;bc=(FA.rgb*dA*(1.-sf)+FB.rgb*dB*sf)/max(ba,1e-6);
+    }
+    float fa=max(mA,mB);
+    vec3 fc=(A.rgb*mA+B.rgb*mB)/max(mA+mB,1e-6);
+    vec4 low=vec4(fc*fa+bc*ba*(1.-fa),fa+ba*(1.-fa));
+    cyl=mix(cyl,low,k);}
    gl_FragColor=cyl;}`;
   const sh = (ty, src) => { const o = gl.createShader(ty); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
   const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr);
@@ -393,17 +560,27 @@ function turnGL(canvas, imgs) {
     if (data) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); return tx; };
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   const texs = imgs.map(im => tex(im));
+  const useBase = !!(bases && bases.length === n && bases.every(b => b && b.naturalWidth === W && b.naturalHeight === H));
+  const btex = useBase ? bases.map(b => tex(b)) : [];
+  /* each stand layer's own centre and half-width */
+  const bspan = useBase ? bases.map(b => { const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(b, 0, 0);
+    const d = x.getImageData(0, Math.floor(H * 0.6), W, H - Math.floor(H * 0.6)).data, col = new Float32Array(W); let tot = 0;
+    for (let i = 3, k = 0; i < d.length; i += 4, k++) { const v = d[i] > 40 ? 1 : 0; col[k % W] += v; tot += v; }
+    let acc = 0, l = 0, r = W - 1; for (let i = 0; i < W; i++) { acc += col[i]; if (acc >= tot * 0.02) { l = i; break; } }
+    acc = 0; for (let i = W - 1; i >= 0; i--) { acc += col[i]; if (acc >= tot * 0.02) { r = i; break; } }
+    return [(l + r) / 2, Math.max(20, (r - l) / 2)]; }) : [];
   const sd = new Uint8Array(H * n * 4);
   spans.forEach((s, r) => { for (let y = 0; y < H; y++) { const l = Math.min(65535, Math.max(0, Math.round(s.L[y] * 16))), rr = Math.min(65535, Math.max(0, Math.round(s.R[y] * 16))), o = (r * H + y) * 4; sd[o] = l >> 8; sd[o + 1] = l & 255; sd[o + 2] = rr >> 8; sd[o + 3] = rr & 255; } });
   const spT = tex(null, H, n, sd);
   const U = k => gl.getUniformLocation(pr, k);
-  gl.uniform1i(U('tA'), 0); gl.uniform1i(U('tB'), 1); gl.uniform1i(U('sp'), 2); gl.uniform1f(U('W'), W);
+  gl.uniform1i(U('tA'), 0); gl.uniform1i(U('tB'), 1); gl.uniform1i(U('sp'), 2); gl.uniform1i(U('bA'), 3); gl.uniform1i(U('bB'), 4); gl.uniform1f(U('W'), W); gl.uniform1f(U('hasBase'), useBase ? 1 : 0); gl.uniform1f(U('noStand'), !useBase && (noStand || spans.every(s => s.darkLow < 0.06)) ? 1 : 0);
   gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, spT);
   const size = () => { const r = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2); const h = Math.min(H, Math.round(r.height * dpr)); const w = Math.round(h * W / H); if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } gl.viewport(0, 0, canvas.width, canvas.height); };
   return (f, sway = 0) => {
     size(); const ff = ((f % n) + n) % n, i0 = Math.floor(ff) % n, i1 = (i0 + 1) % n, fr = ff - Math.floor(ff);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texs[i0]);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texs[i1]);
+    if (useBase) { gl.uniform1f(U('bcA'), bspan[i0][0]); gl.uniform1f(U('brA'), bspan[i0][1]); gl.uniform1f(U('bcB'), bspan[i1][0]); gl.uniform1f(U('brB'), bspan[i1][1]); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, btex[i0]); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, btex[i1]); }
     gl.uniform1f(U('swing'), sway); gl.uniform1f(U('t'), fr); gl.uniform1f(U('rA'), i0); gl.uniform1f(U('rB'), i1); gl.uniform1f(U('hA'), spans[i0].hem); gl.uniform1f(U('hB'), spans[i1].hem);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
@@ -415,13 +592,15 @@ function startTurn(el, angles) {
   const studio = el.classList.contains('tailoring-turn');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const SPEED = studio ? 0 : 0.18;
-  let previousAngle = a, sway = 0, swayVelocity = 0; // quarter-turns per second (≈17 s for a full turn)
+  let previousAngle = a, sway = 0, swayVelocity = 0;
+  /* fringe physics: two pendulum-like springs (short and long strands) for the trailing angle, one for the outward swing */
+  const phys = { lag1: 0, lag2: 0, flare: 0, time: 0 }, pv = { lag1: 0, lag2: 0, flare: 0 }; // quarter-turns per second (≈17 s for a full turn)
   function fade() {
     const f = ((a % n) + n) % n, i0 = Math.floor(f), i1 = (i0 + 1) % n, m = f - i0;
     imgs.forEach((im, i) => { im.style.opacity = (i === i0 ? 1 - m : i === i1 ? m : 0).toFixed(3); im.style.transform = `scaleX(${(i === i0 ? 1 - 0.12 * m : i === i1 ? 0.88 + 0.12 * m : 1).toFixed(3)})`; });
   }
   function draw() {
-    if (gl) gl(a, studio || reduced.matches ? 0 : sway); else fade();
+    if (gl) gl(a, gl.physics ? (el._phys || phys) : 0); else fade();
     const f = ((a % n) + n) % n, lab = t(angles[Math.round(f) % n]);
     if (lab !== lastLab) { label.textContent = lab; lastLab = lab; }
   }
@@ -438,12 +617,29 @@ function startTurn(el, angles) {
     const target = Math.max(-12, Math.min(12, -angularSpeed * 7));
     swayVelocity += ((target - sway) * 45 - swayVelocity * 8) * dt;
     sway += swayVelocity * dt;
+    if (gl && gl.physics) {
+      const w = Math.max(-9, Math.min(9, angularSpeed * Math.PI / 2));          /* rad/s */
+      const lagT = Math.max(-0.36, Math.min(0.36, 0.10 * w)), flT = Math.min(0.24, 0.035 * w * w);
+      const spring = (k, kk, c, target) => { pv[k] += (kk * (target - phys[k]) - c * pv[k]) * dt; phys[k] += pv[k] * dt; };
+      spring('lag1', 34, 3.2, lagT); spring('lag2', 15, 1.6, lagT * 1.15); spring('flare', 20, 5.5, flT);
+      phys.time += dt;
+    }
     draw(); raf = requestAnimationFrame(loop);
   }
   const ready = () => Promise.all(imgs.map(im => im.complete && im.naturalWidth ? Promise.resolve() : new Promise(r => { im.onload = r; im.onerror = r; }))) ;
-  if (canvas && n >= 2) ready().then(() => {
+  if (canvas && n >= 2) ready().then(async () => {
     if (!el.isConnected) return;
-    try { gl = turnGL(canvas, imgs); } catch (e) { gl = null; }
+    const baseSrc = imgs.map(im => /\/dress-\d\.webp(\?|$)/.test(im.src) ? im.src.replace(/dress-(\d)\.webp/, 'dress-base-$1.webp') : null);
+    const loadImg = src => new Promise(r => { if (!src) return r(null); const b = new Image(); b.crossOrigin = 'anonymous'; b.onload = () => r(b); b.onerror = () => r(null); b.src = src; });
+    const bases = await Promise.all(baseSrc.map(loadImg));
+    if (!el.isConnected) return;
+    let lower = null; try { lower = JSON.parse(el.dataset.lower || 'null'); } catch (e) {}
+    if (lower && lower.src && lower.src.length >= 2) {
+      const li = await Promise.all(lower.src.map(loadImg)), gi = await Promise.all((lower.garment || []).map(loadImg));
+      if (!el.isConnected) return;
+      if (li.every(Boolean)) { try { gl = turnGL2(canvas, imgs, li, lower.angles, gi.length && gi.every(Boolean) ? gi : null); } catch (e) { console.warn(e); gl = null; } }
+    }
+    if (!gl) { try { gl = turnGL(canvas, imgs, bases, el.hasAttribute('data-nostand')); } catch (e) { gl = null; } }
     if (gl) { el.classList.add('gl-on'); draw(); }
   });
   el.addEventListener('pointerdown', e => { if (e.target.closest('a, button')) return; e.stopPropagation(); drag = { x: e.clientX, a, lx: e.clientX, time: performance.now() }; idle = 0; vel = 0; el.setPointerCapture(e.pointerId); el.classList.add('drag'); });

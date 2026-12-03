@@ -764,15 +764,18 @@ button, select, input { font-family: var(--sans); }
 @media (max-width:760px) {
   .home {
     display: grid; grid-template-columns: minmax(0,1fr);
-    grid-template-areas: "intro" "name" "dress" "actions" "gallery";
-    grid-template-rows: auto auto minmax(19rem,48svh) auto auto;
+    grid-template-areas: "intro" "name" "dress" "actions";
+    grid-template-rows: auto auto minmax(19rem,48svh) auto;
+    position: relative;
     height: auto; min-height: 100svh;
     padding: calc(var(--navh) + .7rem) var(--pad) 1rem;
     gap: .65rem;
   }
-  .home-left,.home-name,.home-right,.home .turn,.home .void {
-    position: relative; inset: auto; transform: none; margin: 0;
+  .home-left,.home-name,.home-right,.home .turn {
+    position: relative; inset: auto; transform: none; margin: 0; z-index: 3;
   }
+  /* the floating 3D gallery stays in the background at every width (no card row) */
+  .home .void { position: absolute; inset: 0; z-index: 1; }
   .home-left { grid-area: intro; max-width: 100%; }
   .home-left .role { font-size: .95rem; line-height: 1.2; }
   .home-left .tag { font-size: .68rem; letter-spacing: .075em; margin-top: .2rem; max-width: 34em; }
@@ -783,12 +786,8 @@ button, select, input { font-family: var(--sans); }
   .home .turn { grid-area: dress; justify-self: center; height: calc(100% - 1.2rem); max-width:100%; animation:none; opacity:1; }
   .home .turn .angle { bottom: -1rem; font-size:.65rem; }
   .home-right { grid-area: actions; align-items:center; }
-  .home .void { grid-area: gallery; display:flex; gap:.75rem; overflow-x:auto; padding:.5rem 0; z-index:4; touch-action:pan-x pan-y; }
-  .home .vcard { position:relative; inset:auto; flex:0 0 5.4rem; width:5.4rem!important; height:auto!important; transform:none!important; opacity:1!important; visibility:visible!important; }
-  .home .vcard .sprite,.home .vcard img { display:block; width:100%; height:4.3rem; }
-  .home .vcard span:not(.sprite) { position:static; display:block; margin:.3rem 0 0; white-space:normal; font-size:.61rem; letter-spacing:.04em; line-height:1.2; }
   .drape-rail .fig { flex-basis: clamp(8.8rem,49%,13rem); }
 }
-@media (max-width:760px){
-  .home .vcard .sprite { position:static; margin:0; opacity:1; }
-}
+
+/* All type upright: the site uses one roman voice everywhere (no italics, which were also being synthesised) */
+body, body *, body *::before, body *::after { font-style: normal !important; font-synthesis: none; }
