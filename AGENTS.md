@@ -7,13 +7,15 @@ GitHub is the single source of truth: https://github.com/zitongj32806/zitongport
 1. `git pull` first, so you never overwrite someone else's change.
 2. Change only what was asked. Keep the media file names; add new media rather than replacing them.
 3. Test locally (`python3 -m http.server -d dist`), including the dress rotation on the home page.
-4. Commit with a clear message, then `git push` to `main`.
-5. A push to `main` publishes automatically (GitHub Actions → `gh-pages` → GitHub Pages) within 1–2 minutes:
+4. Commit with a clear message.
+5. Publish only when Zitong asks for it: run `sh publish.sh` from the repository root. It pushes `main` and copies the
+   committed `dist/` to the `gh-pages` branch; GitHub Pages is live 1–2 minutes later:
    https://zitongj32806.github.io/zitongportfolio/
-6. Publish only when Zitong asks for it. Otherwise work on a branch and push that branch.
+   (The GitHub Actions workflow in .github/workflows does the same on every push to `main` when Actions is running.)
+   Work that is not ready to publish goes on a branch: `git push origin <branch>`.
 
 ## Rollback
-`git revert <commit>` then `git push` (never force-push `main`). Every version is in the history.
+`git revert <commit>` then `sh publish.sh` (never force-push `main`). Every version is in the history.
 
 ## Content facts (do not change without Zitong)
 - Lace: only the black lace is from Solstiss.
