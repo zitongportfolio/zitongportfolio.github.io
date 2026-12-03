@@ -8,7 +8,7 @@ GitHub is the single source of truth: https://github.com/zitongj32806/zitongport
 2. Change only what was asked. Keep the media file names; add new media rather than replacing them.
 3. Test locally (`python3 -m http.server -d dist`), including the dress rotation on the home page.
 4. Commit with a clear message, then `git push` to `main`.
-5. A push that changes `dist/` publishes automatically (GitHub Actions → `gh-pages` → GitHub Pages) within 1–2 minutes:
+5. A push to `main` publishes automatically (GitHub Actions → `gh-pages` → GitHub Pages) within 1–2 minutes:
    https://zitongj32806.github.io/zitongportfolio/
 6. Publish only when Zitong asks for it. Otherwise work on a branch and push that branch.
 

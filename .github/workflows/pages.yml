@@ -1,10 +1,9 @@
-# Every push to main that changes dist/ republishes the site on GitHub Pages
+# Every push to main republishes the site on GitHub Pages
 # (the gh-pages branch holds a copy of dist/ only).
 name: Publish site
 on:
   push:
     branches: [main]
-    paths: ['dist/**']
   workflow_dispatch:
 permissions:
   contents: write
