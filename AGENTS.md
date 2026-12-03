@@ -1,7 +1,7 @@
 # Zitong Jiang portfolio: rules for anyone editing (Claude, Codex, Zitong)
 
 The site is the static folder `dist/` (index.html with the content JSON, js/app.js, css/site.css, media/).
-GitHub is the single source of truth: https://github.com/zitongj32806/zitongportfolio
+GitHub is the single source of truth: https://github.com/zitongportfolio/zitongportfolio.github.io
 
 ## Every edit
 1. `git pull` first, so you never overwrite someone else's change.
@@ -10,7 +10,7 @@ GitHub is the single source of truth: https://github.com/zitongj32806/zitongport
 4. Commit with a clear message.
 5. Publish only when Zitong asks for it: run `sh publish.sh` from the repository root. It pushes `main` and copies the
    committed `dist/` to the `gh-pages` branch; GitHub Pages is live 1–2 minutes later:
-   https://zitongj32806.github.io/zitongportfolio/
+   https://zitongportfolio.github.io/
    (The GitHub Actions workflow in .github/workflows does the same on every push to `main` when Actions is running.)
    Work that is not ready to publish goes on a branch: `git push origin <branch>`.
 
