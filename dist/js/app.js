@@ -225,7 +225,7 @@ function renderHome() {
   <section class="home">
     <div class="void" id="void" aria-label="${esc(ui('galleryHint'))}"></div>
     <h1 class="home-name" aria-label="${esc(C.name)}">${name.map((w, wi) => `<span class="w">${[...w].map((ch, ci) => `<i style="--d:${(wi * 6 + ci) * 45}ms">${esc(ch)}</i>`).join('')}</span>`).join('')}<small>${esc(ui('role'))}</small></h1>
-    <div class="turn" id="turn"${H.stand === false ? ' data-nostand' : ''}${(H.lower || []).length ? ` data-lower='${esc(JSON.stringify({ src: H.lower.map(big), garment: (H.garment || []).map(big), angles: H.lowerAngles || H.lower.map((_, i) => i * frames.length / H.lower.length) }))}'` : ''} role="img" aria-label="${esc(ui('dressCap'))}">
+    <div class="turn" id="turn"${H.stand === false ? ' data-nostand' : ''}${(H.lower || []).length ? ` data-lower='${esc(JSON.stringify({ src: H.lower.map(big), garment: (H.garment || []).map(big), strands: !!H.strands, angles: H.lowerAngles || H.lower.map((_, i) => i * frames.length / H.lower.length) }))}'` : ''} role="img" aria-label="${esc(ui('dressCap'))}">
       <div class="floor"></div>
       <div class="stage">${frames.map((k, i) => `<img src="${esc(big(k))}" alt="" ${i ? '' : 'fetchpriority="high"'} crossorigin="anonymous">`).join('')}<canvas class="gl" aria-hidden="true"></canvas></div>
       <a class="angle" href="${link('c/' + (H.link || 'solstiss'))}"><b></b><span>${esc(ui('dressCap'))}</span></a>
@@ -305,6 +305,322 @@ function startVoid(el) {
 /* 360° turn. Four photographed views are re-projected onto a rotating cylinder in a
    WebGL shader, so every in-between angle is synthesised and the dress turns continuously.
    Falls back to a cross-fade if WebGL or the image data is unavailable. */
+/* Home dress, separately modelled layers:
+   1. garment shell — one 3D surface per row (an ellipse fitted to all four photographs' outlines); each photo is
+      projected onto it and blended by how squarely that photo saw the surface, so seams stay registered while it turns
+   2. dress form — the 3D form from turnGL2 (formProfile), under the garment
+   3. lace panels — the five-angle lace layer (strands removed), hanging from the hem with spring lag / flare
+   4. wax fringe — individual strands rooted on the hem, simulated with verlet physics (gravity, inertia, damping),
+      drawn behind and in front of the body */
+function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
+  const gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: true });
+  if (!gl) return null;
+  const n = imgs.length, m = low.length, W = imgs[0].naturalWidth, H = imgs[0].naturalHeight;
+  if (n !== 4 || !garm || garm.length !== 4) return null;
+  const all = imgs.concat(low, garm);
+  if (all.some(im => !im || im.naturalWidth !== W || im.naturalHeight !== H)) return null;
+  const spans = imgs.concat(low).map(turnSpans); if (spans.some(s => !s)) return null;
+  const STEP = Math.PI / 2, FX = 549.5, ROWS = n + m;
+  /* ---- garment shell: per-row ellipse (centre cu,cv; half-axes A,B) covering all four outlines ---- */
+  const hu0 = new Float32Array(H), hu1 = new Float32Array(H), hv0 = new Float32Array(H), hv1 = new Float32Array(H);
+  for (let y = 0; y < H; y++) {
+    const s0 = spans[0], s1 = spans[1], s2 = spans[2], s3 = spans[3];
+    hu0[y] = Math.min(s0.L[y] - FX, FX - s2.R[y]); hu1[y] = Math.max(s0.R[y] - FX, FX - s2.L[y]);
+    hv0[y] = Math.min(s1.L[y] - FX, FX - s3.R[y]); hv1[y] = Math.max(s1.R[y] - FX, FX - s3.L[y]);
+  }
+  const grow = (A, r, sgn) => { const o = new Float32Array(H); for (let y = 0; y < H; y++) { let v = A[y]; for (let k = Math.max(0, y - r); k <= Math.min(H - 1, y + r); k++) v = sgn > 0 ? Math.max(v, A[k]) : Math.min(v, A[k]); o[y] = v; } return o; };
+  const gau = (A, sg) => { const r = Math.ceil(sg * 3), o = new Float32Array(H); for (let y = 0; y < H; y++) { let s = 0, w = 0; for (let k = -r; k <= r; k++) { const q = Math.min(H - 1, Math.max(0, y + k)), g = Math.exp(-k * k / (2 * sg * sg)); s += A[q] * g; w += g; } o[y] = s / w; } return o; };
+  const U0 = gau(grow(hu0, 10, -1), 5), U1 = gau(grow(hu1, 10, 1), 5), V0 = gau(grow(hv0, 10, -1), 5), V1 = gau(grow(hv1, 10, 1), 5);
+  const hull = y => { const q = Math.min(H - 1, Math.max(0, Math.round(y))); return { cu: (U0[q] + U1[q]) / 2, A: Math.max(4, (U1[q] - U0[q]) / 2 + 4), cv: (V0[q] + V1[q]) / 2, B: Math.max(4, (V1[q] - V0[q]) / 2 + 4) }; };
+  const hemAt = th => { /* hem height seen from rotation th (radians), interpolated between the four views */
+    const f = ((th / STEP) % 4 + 4) % 4, i0 = Math.floor(f) % 4, i1 = (i0 + 1) % 4, t = f - Math.floor(f), e = .5 - .5 * Math.cos(Math.PI * t);
+    return spans[i0].hem + (spans[i1].hem - spans[i0].hem) * e; };
+
+  const vs = 'attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}';
+  const fs = `precision highp float;varying vec2 uv;
+  uniform sampler2D g0,g1,g2,g3,tC,tD,hl,sp;
+  uniform float ang,t,rA,rB,hA,hB,t2,rC,rD,hC,hD,st2,lag1,lag2,flare,tm;
+  const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX},VB=-58.;
+  ${formProfile()}
+  vec3 rad(float y){if(y<140.)return vec3(43.);return prof(y);}
+  float hsh(vec3 p){return fract(sin(dot(floor(p),vec3(12.9898,78.233,37.719)))*43758.5453);}
+  float dec(vec2 v){return (v.x*255.*256.+v.y*255.)/16.;}
+  vec4 hull(float y){vec4 a=texture2D(hl,vec2((clamp(y,0.,H-1.)+.5)/H,.25)),b=texture2D(hl,vec2((clamp(y,0.,H-1.)+.5)/H,.75));
+   return vec4(dec(a.rg)-2048.,dec(a.ba),dec(b.rg)-2048.,dec(b.ba));}
+  vec2 span(float row,float y){vec4 v=texture2D(sp,vec2((clamp(y,0.,H-1.)+.5)/H,(row+.5)/${ROWS}.0));return vec2(dec(v.rg),dec(v.ba));}
+  /* one photo's contribution to a shell point (u,v): projected straight into that photo */
+  void take(sampler2D T,float k,float u,float v,float y,vec2 gn,inout vec4 acc,inout float wsum){
+   float tk=k*PI*.5,ck=cos(tk),sk=sin(tk);
+   float nzk=-gn.x*sk+gn.y*ck;                                          /* how squarely this photo saw the surface */
+   float vis=smoothstep(.04,.55,nzk);
+   float d=ang-tk;d=d-2.*PI*floor((d+PI)/(2.*PI));
+   float w=pow(max(cos(d),0.),3.)*vis+1e-5*max(nzk,0.);                 /* closeness of this photo's angle */
+   vec4 c=texture2D(T,vec2((FX+u*ck+v*sk)/W,y/H));
+   acc+=vec4(c.rgb*c.a,c.a)*w;wsum+=w*(c.a>.04?1.:.3);}                /* a photo that shows nothing here counts less */
+  vec4 garment(float x,float y){
+   vec4 h=hull(y);float cu=h.x,A=max(h.y,2.),cv=h.z,B=max(h.w,2.);
+   float c=cos(ang),s=sin(ang),xq=x-FX-(cu*c+cv*s);
+   float sil=sqrt(A*A*c*c+B*B*s*s),cov=clamp(sil-abs(xq)+.5,0.,1.);
+   if(cov<=0.)return vec4(0.);
+   float qa=s*s/(A*A)+c*c/(B*B),qb=2.*xq*(-c*s/(A*A)+s*c/(B*B)),qc=xq*xq*(c*c/(A*A)+s*s/(B*B))-1.;
+   float zq=(-qb+sqrt(max(qb*qb-4.*qa*qc,0.)))/(2.*qa);
+   float lu=xq*c-zq*s,lv=xq*s+zq*c,u=cu+lu,v=cv+lv;
+   vec2 gn=normalize(vec2(lu/(A*A),lv/(B*B)));
+   vec4 acc=vec4(0.);float ws=0.;
+   take(g0,0.,u,v,y,gn,acc,ws);take(g1,1.,u,v,y,gn,acc,ws);take(g2,2.,u,v,y,gn,acc,ws);take(g3,3.,u,v,y,gn,acc,ws);
+   float a=acc.a/max(ws,1e-6);
+   return vec4(acc.rgb/max(acc.a,1e-6),a*cov);}
+  vec4 dressForm(float x,float y){
+   if(y<128.||y>540.)return vec4(0.);
+   vec3 P=rad(y),P0=rad(y-1.),P1=rad(y+1.);
+   float A=P.x,B=(P.y+P.z)*.5,vc=(P.y-P.z)*.5,dA=(P1.x-P0.x)*.5,dB=(P1.y+P1.z-P0.y-P0.z)*.25,dvc=(P1.y-P1.z-P0.y+P0.z)*.25;
+   float c=cos(ang),s=sin(ang),xp=x-FX;
+   float xq=xp-vc*s,sil=sqrt(A*A*c*c+B*B*s*s),cov=clamp(sil-abs(xq)+.5,0.,1.);
+   if(cov<=0.)return vec4(0.);
+   float qa=s*s/(A*A)+c*c/(B*B),qb=2.*xq*(-c*s/(A*A)+s*c/(B*B)),qc=xq*xq*(c*c/(A*A)+s*s/(B*B))-1.;
+   float zq=(-qb+sqrt(max(qb*qb-4.*qa*qc,0.)))/(2.*qa);
+   float u=xq*c-zq*s,w=xq*s+zq*c,v=w+vc;
+   vec3 g=vec3(2.*u/(A*A),-2.*u*u*dA/(A*A*A)-2.*w*w*dB/(B*B*B)-2.*w*dvc/(B*B),2.*w/(B*B));
+   vec3 nrm=normalize(vec3(g.x*c+g.z*s,g.y,-g.x*s+g.z*c));
+   vec3 L=normalize(vec3(-.35,-.6,.75));
+   float dif=max(dot(nrm,L),0.),spec=pow(max(dot(reflect(-L,nrm),vec3(0.,0.,1.)),0.),14.);
+   vec3 base=vec3(.90,.875,.84);
+   float tex=(hsh(vec3(u,y,v)*.9)-.5)*.028+(hsh(vec3(u,y,v)*.22)-.5)*.02;
+   vec3 col=base*(.50+.52*dif)*(.86+.14*max(nrm.z,0.))+.03*spec+tex;
+   if(y<140.)col*=.93-.10*exp(-pow((y-128.5)/1.2,2.))-.12*exp(-pow((y-139.5)/1.1,2.));
+   float pd=length(vec2((v-VB)/46.,(y-302.)/68.));
+   vec2 gq=normalize(g.xz);
+   /* arm plates only where the side of the form faces the viewer (no grey cap at the front and back) */
+   float side=smoothstep(.72,.9,abs(gq.x))*smoothstep(.18,.5,nrm.z);
+   float pl=side*(1.-smoothstep(.96,1.,pd));
+   float sd=min(min(abs(u),abs(abs(u)-.42*A)),abs(abs(u)-.98*A)*3.);
+   col*=1.-.07*smoothstep(1.6,.3,sd/max(.2,abs(nrm.z)+.25))*smoothstep(190.,215.,y)*(1.-side);
+   col=mix(col,col*vec3(.80,.81,.82),pl);
+   col*=1.-.10*side*exp(-pow((pd-1.)*28.,2.));
+   float a=cov*(1.-smoothstep(470.,530.,y));
+   return vec4(col*a,a);}
+  vec4 pair(sampler2D X,sampler2D Y,float rX,float rY,float x,float y,float co,float ro,float stp,float tt,float du){
+   vec2 a=span(rX,y),b=span(rY,y);
+   float cA=(a.x+a.y)*.5,ra=max((a.y-a.x)*.5,1.),cB=(b.x+b.y)*.5,rb=max((b.y-b.x)*.5,1.);
+   float s=(x-co)/ro,sc=clamp(s,-1.,1.),res=(s-sc)*ro;bool o=abs(res)>.001;
+   float th=asin(sc)+du-tt*stp,uA=th,uB=th+stp;
+   float xA=o?cA+ra*sign(res)+res*ra/ro:cA+ra*sin(clamp(uA,-PI*.5,PI*.5));
+   float xB=o?cB+rb*sign(res)+res*rb/ro:cB+rb*sin(clamp(uB,-PI*.5,PI*.5));
+   float wA=(o?.3:(abs(uA)<=PI*.5+.001?cos(uA)*cos(uA)+1e-4:0.))*(1.-tt);
+   float wB=(o?.3:(abs(uB)<=PI*.5+.001?cos(uB)*cos(uB)+1e-4:0.))*tt;
+   vec4 A=texture2D(X,vec2(xA/W,y/H)),B=texture2D(Y,vec2(xB/W,y/H));
+   float den=wA*A.a+wB*B.a;
+   return vec4((wA*A.rgb*A.a+wB*B.rgb*B.a)/max(den,1e-6),den/max(wA+wB,1e-6));}
+  void main(){float y=uv.y*H,x=uv.x*W;
+   /* garment layer: the two nearest photographs, each mapped round its own outline (keeps folds registered best) */
+   vec2 sa=span(rA,y),sb=span(rB,y);float e=.5-.5*cos(PI*t);
+   float Lo=mix(sa.x,sb.x,e),Ro=mix(sa.y,sb.y,e),co=(Lo+Ro)*.5,ro=max((Ro-Lo)*.5,1.);
+   float hem=mix(hA,hB,t);
+   vec4 up=pair(g0,g1,rA,rB,x,y,co,ro,PI*.5,t,0.);
+   float mU=1.-smoothstep(hem+50.,hem+80.,y);                 /* the photos are already trimmed along the skirt edge */
+   vec4 col=vec4(up.rgb*up.a*mU,up.a*mU);
+   vec4 fm=dressForm(x,y);col+=fm*(1.-col.a);
+   float kL=smoothstep(hem-150.,hem-110.,y);                  /* lace starts tucked up behind the skirt, so no gap can open */
+   if(kL>0.){
+    float d=clamp((y-hem)/460.,0.,1.3),p=pow(d,1.45);
+    float g=asin(clamp((x-co)/ro,-1.,1.))-ang;
+    float nz=.6*sin(g*9.+1.3)+.4*sin(g*23.+4.1);
+    /* lace panels are heavier and shorter than the wax threads: a calmer swing */
+    float du=.6*mix(lag1,lag2,.5+.5*nz)*p+.008*sin(tm*1.6+g*7.)*p;
+    float fl=1.+.6*flare*p*(.85+.15*nz);
+    float hemL=mix(hC,hD,t2),yl=hemL+(y-hem)*(1.+.55*(fl-1.));
+    vec4 lo=pair(tC,tD,rC,rD,x,yl,co,ro*fl,st2,t2,du);
+    /* lace stays a trim near the hem: long panels from different photos would cross-fade into ghosts while turning */
+    float la=lo.a*kL*(1.-smoothstep(hem+120.,hem+230.,y));
+    col+=vec4(lo.rgb*la,la)*(1.-col.a);}
+   gl_FragColor=col;}`;
+  /* strands: screen-space quads, premultiplied colour, q = position across the strand (or inside a drop) */
+  const svs = 'attribute vec2 p;attribute vec4 c;attribute vec2 q;varying vec4 vc;varying vec2 vq;void main(){vc=c;vq=q;gl_Position=vec4(p,0.,1.);}';
+  const sfs = 'precision mediump float;varying vec4 vc;varying vec2 vq;void main(){float r=length(vq);float a=1.-smoothstep(.55,1.,r);float sh=1.-.28*vq.x*vq.x;gl_FragColor=vec4(vc.rgb*sh,1.)*vc.a*a;}';
+  const sh = (ty, src) => { const o = gl.createShader(ty); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
+  const prog = (a, b) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, a)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, b)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p; };
+  const pr = prog(vs, fs), ps = prog(svs, sfs);
+  const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const sbuf = gl.createBuffer();
+  const tex = (src, w, h, data) => { const tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, data ? gl.NEAREST : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, data ? gl.NEAREST : gl.LINEAR);
+    if (data) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); return tx; };
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  const gT = garm.map(im => tex(im)), lT = low.map(im => tex(im));
+  const enc = (arr, o, v) => { const q = Math.min(65535, Math.max(0, Math.round(v * 16))); arr[o] = q >> 8; arr[o + 1] = q & 255; };
+  const sd = new Uint8Array(H * ROWS * 4);
+  spans.forEach((s, r) => { for (let y = 0; y < H; y++) { const o = (r * H + y) * 4; enc(sd, o, s.L[y]); enc(sd, o + 2, s.R[y]); } });
+  const hd = new Uint8Array(H * 2 * 4);
+  for (let y = 0; y < H; y++) { const h = hull(y); enc(hd, y * 4, h.cu + 2048); enc(hd, y * 4 + 2, h.A); enc(hd, (H + y) * 4, h.cv + 2048); enc(hd, (H + y) * 4 + 2, h.B); }
+  const spT = tex(null, H, ROWS, sd), hlT = tex(null, H, 2, hd);
+  gl.useProgram(pr);
+  const U = k => gl.getUniformLocation(pr, k);
+  ['g0', 'g1', 'g2', 'g3', 'tC', 'tD', 'hl', 'sp'].forEach((k, i) => gl.uniform1i(U(k), i));
+  const la = lowAng.map(Number), lw = la.concat([la[0] + n]);
+
+  /* ---- wax fringe: strands rooted on the hem, simulated in world space ---- */
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const NS = opt.strands || 115, SEG = 12, G = 9000;
+  const strands = [];
+  for (let i = 0; i < NS; i++) {
+    const phi = rnd() * Math.PI * 2;
+    const facing = -phi;                                               /* the rotation at which this root faces the viewer */
+    const len = 70 + Math.pow(rnd(), 1.5) * 340 + (Math.cos(phi) > 0 ? 25 : 0);
+    const wid = 1.8 + Math.pow(rnd(), 1.4) * 3.4, tone = 0.9 + rnd() * 0.1;
+    const drops = [rnd() < 0.6 ? 0.15 + rnd() * 0.6 : -1, rnd() < 0.35 ? 0.3 + rnd() * 0.55 : -1, rnd() < 0.15 ? 0.5 + rnd() * 0.4 : -1];
+    strands.push({ phi, facing, len, wid, tone, warm: rnd() * 0.05, drops, tip: 1.3 + rnd() * 0.9, P: [], Q: [],
+      amp: 2 + rnd() * 7, kw: 3 + rnd() * 6, ph: rnd() * 6.283, kink: rnd() < 0.4 ? 0.2 + rnd() * 0.6 : -1, kdir: rnd() < .5 ? -1 : 1, alpha: 0.82 + rnd() * 0.16, wph: rnd() * 6.283 });
+  }
+  /* where the skirt visibly ends in each photograph, column by column (the garment layer is cut just below the hem) */
+  const edges = garm.map((im, k) => {
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0);
+    const hk = spans[k].hem, y0 = Math.max(0, Math.round(hk - 420)), y1 = Math.min(H - 1, Math.round(hk + 18));
+    const d = cx.getImageData(0, y0, W, y1 - y0 + 1).data, rw = W * 4, e = new Float32Array(W).fill(NaN);
+    for (let x = 0; x < W; x++) for (let y = y1; y >= y0; y--) { if (d[(y - y0) * rw + x * 4 + 3] > 140) { e[x] = y; break; } }
+    const o = new Float32Array(W).fill(NaN);                  /* light smoothing along the edge */
+    for (let x = 0; x < W; x++) { if (isNaN(e[x])) continue; let s = 0, c = 0; for (let k2 = -6; k2 <= 6; k2++) { const v = e[x + k2]; if (v === v && v !== undefined) { s += v; c++; } } o[x] = s / c; }
+    return o; });
+  /* each strand starts just behind the skirt edge as every photo that can see that spot shows it,
+     so it always comes out from under the skirt (never floating below it, never lying on top of it) */
+  const rootObj = s => {
+    const yh = hemAt(s.facing), h = hull(yh);
+    /* move the root inward until it sits inside the skirt outline in all four photos (front strands and the
+       ones behind both have to be covered), then lift it just above the highest skirt edge any photo shows there */
+    let best = null;
+    for (let sc = 0.9; sc >= 0.3; sc -= 0.04) {
+      const u = h.cu + h.A * Math.sin(s.phi) * sc, v = h.cv + h.B * Math.cos(s.phi) * sc;
+      let y = Infinity, inside = true;
+      for (let k = 0; k < 4 && inside; k++) { const tk = k * STEP, xk = FX + u * Math.cos(tk) + v * Math.sin(tk);
+        const e0 = edges[k][Math.round(xk - 12)], e1 = edges[k][Math.round(xk)], e2 = edges[k][Math.round(xk + 12)];
+        if (!(e0 === e0 && e1 === e1 && e2 === e2) || e0 === undefined || e2 === undefined) { inside = false; break; }
+        y = Math.min(y, e0, e1, e2); }
+      if (inside) {
+        /* and inside the skirt's common cross-section at that height (the overlap of all four outlines), so it is
+           covered from every angle in between the photographs too */
+        const yr = Math.max(y - 22, yh - 200), q = Math.round(yr), s0 = spans[0], s1 = spans[1], s2 = spans[2], s3 = spans[3];
+        const iu0 = Math.max(s0.L[q] - FX, FX - s2.R[q]), iu1 = Math.min(s0.R[q] - FX, FX - s2.L[q]);
+        const iv0 = Math.max(s1.L[q] - FX, FX - s3.R[q]), iv1 = Math.min(s1.R[q] - FX, FX - s3.L[q]);
+        const ia = (iu1 - iu0) / 2 - 16, ib = (iv1 - iv0) / 2 - 16, icu = (iu0 + iu1) / 2, icv = (iv0 + iv1) / 2;
+        if (ia > 8 && ib > 8 && Math.pow((u - icu) / ia, 2) + Math.pow((v - icv) / ib, 2) <= 1) { best = { u, v, y }; break; }
+      }
+    }
+    if (!best) best = { u: h.cu, v: h.cv, y: yh - 60 };
+    const y = Math.max(best.y - 22, yh - 200);
+    return { u: best.u, v: best.v, y, hidden: yh - y }; };
+  strands.forEach(s => { s.root = rootObj(s); s.len += Math.max(0, s.root.hidden); });   /* the part tucked under the skirt is extra length */
+  const world = (o, th) => { const c = Math.cos(th), s = Math.sin(th); return [o.u * c + o.v * s, o.y, -o.u * s + o.v * c]; };
+  let simTh = 0, simInit = false, lastT = null, simTime = 0;
+  const resetStrands = th => { strands.forEach(s => { const r = world(s.root, th), dl = s.len / SEG; s.P = []; s.Q = []; for (let j = 0; j <= SEG; j++) { const p = [r[0], r[1] + j * dl, r[2]]; s.P.push(p); s.Q.push(p.slice()); } }); simTh = th; simInit = true; };
+  /* an instant change of angle with no time passing (a jump to a view): turn the strands with the dress, no swing */
+  const spinRigid = th => { const d = th - simTh, c = Math.cos(d), s = Math.sin(d);
+    for (const st of strands) for (const A of [st.P, st.Q]) for (const p of A) { const x = p[0], z = p[2]; p[0] = x * c + z * s; p[2] = -x * s + z * c; }
+    simTh = th; };
+  const step = (th0, th1, dt) => {
+    const sub = Math.max(1, Math.ceil(dt / (1 / 180))), h = dt / sub, damp = Math.pow(0.12, h);  /* air drag on thin wax threads */
+    for (let k = 1; k <= sub; k++) {
+      const th = th0 + (th1 - th0) * k / sub; simTime += h;
+      for (const s of strands) {
+        /* a faint draft so the fringe is never perfectly still */
+        const wx = 160 * Math.sin(simTime * 0.9 + s.wph) + 70 * Math.sin(simTime * 2.3 + s.wph * 1.7), wz = 120 * Math.sin(simTime * 0.7 + s.wph * 2.1);
+        const r = world(s.root, th), P = s.P, Q = s.Q, dl = s.len / SEG;
+        P[0][0] = r[0]; P[0][1] = r[1]; P[0][2] = r[2]; Q[0][0] = r[0]; Q[0][1] = r[1]; Q[0][2] = r[2];
+        for (let j = 1; j <= SEG; j++) { const p = P[j], q = Q[j];
+          const vx = (p[0] - q[0]) * damp, vy = (p[1] - q[1]) * damp, vz = (p[2] - q[2]) * damp;
+          const fj = j / SEG; q[0] = p[0]; q[1] = p[1]; q[2] = p[2]; p[0] += vx + wx * fj * h * h; p[1] += vy + G * h * h; p[2] += vz + wz * fj * h * h; }
+        for (let it = 0; it < 3; it++) {
+          for (let j = 0; j < SEG; j++) { const a = P[j], b = P[j + 1]; const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], d = Math.hypot(dx, dy, dz) || 1e-6, e = (d - dl) / d;
+            if (j === 0) { b[0] -= dx * e; b[1] -= dy * e; b[2] -= dz * e; } else { a[0] += dx * e * .5; a[1] += dy * e * .5; a[2] += dz * e * .5; b[0] -= dx * e * .5; b[1] -= dy * e * .5; b[2] -= dz * e * .5; } }
+          /* wax is a little stiff: a soft bend constraint keeps strands from folding */
+          for (let j = 0; j + 2 <= SEG; j++) { const a = P[j], b = P[j + 2]; const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], d = Math.hypot(dx, dy, dz) || 1e-6, t = 2 * dl * 0.985; if (d < t) { const e = (d - t) / d * 0.25; if (j > 0) { a[0] += dx * e * .5; a[1] += dy * e * .5; a[2] += dz * e * .5; } b[0] -= dx * e * .5; b[1] -= dy * e * .5; b[2] -= dz * e * .5; } }
+        }
+      }
+    }
+    simTh = th1;
+  };
+  const vb = []; let cw = W, ch = H;
+  const push = (x, y, r, g, b, a, qx, qy) => { vb.push(x / W * 2 - 1, 1 - y / H * 2, r * a, g * a, b * a, a, qx, qy); };
+  const quadv = (x0, y0, x1, y1, w0, w1, col) => {
+    let dx = x1 - x0, dy = y1 - y0; const d = Math.hypot(dx, dy) || 1e-6; dx /= d; dy /= d; const nx = -dy, ny = dx;
+    const [r, g, b, a] = col;
+    const A = [x0 + nx * w0, y0 + ny * w0], B = [x0 - nx * w0, y0 - ny * w0], C = [x1 + nx * w1, y1 + ny * w1], D = [x1 - nx * w1, y1 - ny * w1];
+    push(A[0], A[1], r, g, b, a, 1, 0); push(B[0], B[1], r, g, b, a, -1, 0); push(C[0], C[1], r, g, b, a, 1, 0);
+    push(B[0], B[1], r, g, b, a, -1, 0); push(D[0], D[1], r, g, b, a, -1, 0); push(C[0], C[1], r, g, b, a, 1, 0); };
+  const blob = (x, y, rad, col) => { const [r, g, b, a] = col; const c = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]; for (const [qx, qy] of c) push(x + qx * rad, y + qy * rad * 1.25, r, g, b, a, qx, qy); };
+  const buildStrands = (front, th) => {
+    vb.length = 0; const minw = 0.75 * H / Math.max(1, ch);      /* never thinner than ~1.5 device pixels */
+    const c = Math.cos(th), s = Math.sin(th);
+    for (const st of strands) {
+      const P = st.P;
+      const zmid = P[Math.floor(SEG / 2)][2] - (-hull(st.root.y).cu * s + hull(st.root.y).cv * c);
+      if ((zmid >= 0) !== front) continue;
+      const shade = front ? 1 : 0.7, base = [0.97 * st.tone * shade, 0.95 * st.tone * shade, (0.86 - st.warm) * st.tone * shade, 1];
+      /* the wax set with small bends and a kink here and there: a fixed shape on top of the simulated line */
+      const bend = f => st.amp * Math.sin(f * st.kw + st.ph) * (0.25 + f) + (st.kink > 0 ? st.kdir * 6 * Math.max(0, f - st.kink) : 0);
+      const PP = P.map((p, i) => [p[0] + bend(i / SEG), p[1], p[2]]);
+      for (let j = 0; j < SEG; j++) {
+        const a = PP[j], b = PP[j + 1], f0 = j / SEG, f1 = (j + 1) / SEG;
+        /* wax thread: thick where it leaves the lace, thinning down, with drips gathered along it */
+        const bump = f => { let k = 1; for (const d of st.drops) if (d > 0) k += 0.9 * Math.exp(-Math.pow((f - d) * 16, 2)); return k; };
+        const prof = f => (1.35 - 0.75 * Math.sqrt(f)) * bump(f);
+        const w0 = Math.max(minw, st.wid * prof(f0) * .5), w1 = Math.max(minw, st.wid * prof(f1) * .5);
+        const col = [base[0], base[1], base[2], st.alpha];
+        /* two half-segments so the drips read as round swellings, not long cones */
+        const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, fm = (f0 + f1) / 2, wm = Math.max(minw, st.wid * prof(fm) * .5);
+        quadv(FX + a[0], a[1], FX + mx, my, w0, wm, col); quadv(FX + mx, my, FX + b[0], b[1], wm, w1, col);
+      }
+      const e = PP[SEG]; blob(FX + e[0], e[1] + st.wid * .5, Math.max(minw * 1.5, st.wid * st.tip * .55), [base[0], base[1], base[2], 0.95]);
+    }
+    return new Float32Array(vb);
+  };
+  const drawStrands = (front, th) => {
+    const data = buildStrands(front, th); if (!data.length) return;
+    gl.useProgram(ps); gl.bindBuffer(gl.ARRAY_BUFFER, sbuf); gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    const lp = gl.getAttribLocation(ps, 'p'), lc = gl.getAttribLocation(ps, 'c'), lq = gl.getAttribLocation(ps, 'q');
+    gl.enableVertexAttribArray(lp); gl.enableVertexAttribArray(lc); gl.enableVertexAttribArray(lq);
+    gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 32, 0); gl.vertexAttribPointer(lc, 4, gl.FLOAT, false, 32, 8); gl.vertexAttribPointer(lq, 2, gl.FLOAT, false, 32, 24);
+    gl.drawArrays(gl.TRIANGLES, 0, data.length / 8);
+    gl.disableVertexAttribArray(lc); gl.disableVertexAttribArray(lq);
+  };
+
+  const size = () => { const r = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2); const h = Math.min(H, Math.round(r.height * dpr)); const w = Math.round(h * W / H); if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } cw = w; ch = h; gl.viewport(0, 0, canvas.width, canvas.height); };
+  const draw = (f, ph = {}) => {
+    size();
+    const ff = ((f % n) + n) % n, tnow = ph.time || 0;
+    if (!simInit) { const th = ff * STEP; resetStrands(th); for (let k = 0; k < 90; k++) step(th, th, 1 / 60); lastT = tnow; }
+    else {
+      /* follow the turn continuously (no jump when the angle wraps round) */
+      let dth = ff * STEP - simTh; dth -= 2 * Math.PI * Math.round(dth / (2 * Math.PI));
+      const th = simTh + dth, dt = Math.min(0.05, Math.max(0, tnow - (lastT ?? tnow))); lastT = tnow;
+      if (Math.abs(dth) > 1.2) { resetStrands(th); for (let k = 0; k < 45; k++) step(th, th, 1 / 60); }
+      else if (dt > 0) step(simTh, th, dt); else if (dth !== 0) spinRigid(th);
+    }
+    let q = ff; if (q < la[0]) q += n;
+    let j = 0; while (j < m - 1 && q >= lw[j + 1]) j++;
+    const j1 = (j + 1) % m, seg = lw[j + 1] - lw[j], t2 = Math.min(1, Math.max(0, (q - lw[j]) / seg));
+    const angw = ff * STEP;
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    /* all strands go under the dress: the skirt and the lace cover their tops, so they emerge from beneath the hem */
+    drawStrands(false, angw); drawStrands(true, angw);
+    gl.useProgram(pr);
+    const i0 = Math.floor(ff) % n, i1 = (i0 + 1) % n, fr = ff - Math.floor(ff);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, gT[i0]);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, gT[i1]);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, lT[j]);
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, lT[j1]);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, hlT);
+    gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, spT);
+    const u = (k, v) => gl.uniform1f(U(k), v);
+    u('ang', angw); u('t', fr); u('rA', i0); u('rB', i1); u('hA', spans[i0].hem); u('hB', spans[i1].hem); u('t2', t2); u('rC', n + j); u('rD', n + j1); u('hC', spans[n + j].hem); u('hD', spans[n + j1].hem); u('st2', seg * STEP);
+    u('lag1', ph.lag1 || 0); u('lag2', ph.lag2 || 0); u('flare', ph.flare || 0); u('tm', tnow);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad); const lp = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  };
+  draw.physics = true; canvas.dataset.renderer = 'layers3d';
+  return draw;
+}
+
 /* dress-form profile measured from the four photographs: half-width, front depth, back depth every 10px from the neck down */
 function formProfile() {
   const Y0 = 140, D = 10;
@@ -318,7 +634,7 @@ function formProfile() {
     const a = seg(A, k), f = seg(F, k), b = seg(B, k);
     s += (k ? 'else ' : '') + 'if(k<' + (k + 1) + '.)return vec3(' + a[0] + ',' + f[0] + ',' + b[0] + ')+t*(vec3(' + a[1] + ',' + f[1] + ',' + b[1] + ')+t*(vec3(' + a[2] + ',' + f[2] + ',' + b[2] + ')+t*vec3(' + a[3] + ',' + f[3] + ',' + b[3] + ')));';
   }
-  return s + 'return vec3(' + A[A.length - 1] + '.,' + F[F.length - 1] + '.,' + B[B.length - 1] + '.);}';
+  return s + 'return vec3(' + [A, F, B].map(P => P[P.length - 1].toFixed(3)).join(',') + ');}';
 }
 /* Home dress: the bodice and skirt come from the four studio photographs; the lace and wax fringe below the hem
    come from a five-angle lace layer and hang from the hem with spring physics (they trail behind the turn,
@@ -637,7 +953,9 @@ function startTurn(el, angles) {
     if (lower && lower.src && lower.src.length >= 2) {
       const li = await Promise.all(lower.src.map(loadImg)), gi = await Promise.all((lower.garment || []).map(loadImg));
       if (!el.isConnected) return;
-      if (li.every(Boolean)) { try { gl = turnGL2(canvas, imgs, li, lower.angles, gi.length && gi.every(Boolean) ? gi : null); } catch (e) { console.warn(e); gl = null; } }
+      const gOk = gi.length && gi.every(Boolean) ? gi : null;
+      if (li.every(Boolean) && lower.strands && gOk) { try { gl = turnGL3(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
+      if (!gl && li.every(Boolean)) { try { gl = turnGL2(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
     }
     if (!gl) { try { gl = turnGL(canvas, imgs, bases, el.hasAttribute('data-nostand')); } catch (e) { gl = null; } }
     if (gl) { el.classList.add('gl-on'); draw(); }
