@@ -372,7 +372,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
   const fs = `precision highp float;varying vec2 uv;
   uniform sampler2D g0,g1,g2,g3,tC,tD,hl,sp;
   uniform float ang,t,rA,rB,hA,hB,t2,rC,rD,hC,hD,st2,lag1,lag2,flare,tm;
-  const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX},VB=-58.;
+  const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX},VB=-58.,UPA=${opt.upA||420}.,UPB=${opt.upB||520}.;
   ${formProfile()}
   vec3 rad(float y){if(y<140.)return vec3(43.);return prof(y);}
   float hsh(vec3 p){return fract(sin(dot(floor(p),vec3(12.9898,78.233,37.719)))*43758.5453);}
@@ -458,20 +458,36 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    vec4 A=texture2D(X,vec2(xA/W,y/H)),B=texture2D(Y,vec2(xB/W,y/H));
    float den=wA*A.a+wB*B.a;
    return vec4((wA*A.rgb*A.a+wB*B.rgb*B.a)/max(den,1e-6),den/max(wA+wB,1e-6));}
+  vec4 view(float k,vec2 q){if(k<.5)return texture2D(g0,q);if(k<1.5)return texture2D(g1,q);if(k<2.5)return texture2D(g2,q);return texture2D(g3,q);}
+  /* upper body: the two nearest photographs, each wrapped round its own outline (keeps bust, back and seams photographic) */
+  vec4 pairV(float rX,float rY,float x,float y,float co,float ro,float stp,float tt){
+   vec2 a=span(rX,y),b=span(rY,y);
+   float cA=(a.x+a.y)*.5,ra=max((a.y-a.x)*.5,1.),cB=(b.x+b.y)*.5,rb=max((b.y-b.x)*.5,1.);
+   float s=(x-co)/ro,sc=clamp(s,-1.,1.),res=(s-sc)*ro;bool o=abs(res)>.001;
+   float th=asin(sc)-tt*stp,uA=th,uB=th+stp;
+   float xA=o?cA+ra*sign(res)+res*ra/ro:cA+ra*sin(clamp(uA,-PI*.5,PI*.5));
+   float xB=o?cB+rb*sign(res)+res*rb/ro:cB+rb*sin(clamp(uB,-PI*.5,PI*.5));
+   float wA=(o?.3:(abs(uA)<=PI*.5+.001?cos(uA)*cos(uA)+1e-4:0.))*(1.-tt);
+   float wB=(o?.3:(abs(uB)<=PI*.5+.001?cos(uB)*cos(uB)+1e-4:0.))*tt;
+   vec4 A=view(rX,vec2(xA/W,y/H)),B=view(rY,vec2(xB/W,y/H));
+   float den=wA*A.a+wB*B.a;
+   float edge=1.-smoothstep(1.,1.05,abs(s));                 /* nothing floats outside the outline */
+   return vec4((wA*A.rgb*A.a+wB*B.rgb*B.a)/max(den,1e-6),edge*den/max(wA+wB,1e-6));}
   void main(){float y=uv.y*H,x=uv.x*W;
    /* garment layer: the two nearest photographs, each mapped round its own outline (keeps folds registered best) */
    vec2 sa=span(rA,y),sb=span(rB,y);float e=.5-.5*cos(PI*t);
    float Lo=mix(sa.x,sb.x,e),Ro=mix(sa.y,sb.y,e),co=(Lo+Ro)*.5,ro=max((Ro-Lo)*.5,1.);
    float hem=mix(hA,hB,t);
-   vec4 up=garment(x,y,1.);
+   /* bodice and upper skirt from the photographs; the shell model takes over below the hips, where it keeps the hem registered */
+   float wS=smoothstep(UPA,UPB,y),clip=smoothstep(UPB,UPB+70.,y);
+   vec4 up=vec4(0.),p=vec4(0.);
+   if(clip<1.){p=pairV(rA,rB,x,y,co,ro,PI*.5,t);p.a=smoothstep(.12,.78,p.a);}   /* crisp outline: no hazy halo where two outlines disagree */
+   if(wS<1.){up=p*(1.-wS);up.rgb=p.rgb;}
+   if(wS>0.){vec4 g=garment(x,y,1.);
+    g.a*=mix(min(1.,p.a*1.6),1.,clip);                        /* through the waist the shell stays inside the photographed outline */
+    float aa=up.a+g.a*wS;up.rgb=(up.rgb*up.a+g.rgb*g.a*wS)/max(aa,1e-6);up.a=aa;}
    vec4 col=vec4(up.rgb*up.a,up.a);
    vec4 fm=dressForm(x,y);col+=fm*(1.-col.a);
-   // At the armholes the far rim is visible behind the form. Its inner face
-   // occupies the rear intersection of the same shell, with a softer light.
-   if(y>178. && y<640. && col.a<.97){
-     vec4 lining=garment(x,y,-1.);
-     col+=vec4(lining.rgb*.86*lining.a,lining.a)*(1.-col.a);
-   }
    float kL=smoothstep(hem-150.,hem-110.,y);                  /* lace starts tucked up behind the skirt, so no gap can open */
    if(kL>0.){
     float d=clamp((y-hem)/460.,0.,1.3),p=pow(d,1.45);
@@ -1090,6 +1106,16 @@ function startTurn(el, angles) {
   const phys = { lag1: 0, lag2: 0, flare: 0, time: 0 }, pv = { lag1: 0, lag2: 0, flare: 0 }; // quarter-turns per second (≈17 s for a full turn)
   function fade() {
     const f = ((a % n) + n) % n, i0 = Math.floor(f), i1 = (i0 + 1) % n, m = f - i0;
+    if (studio) {
+      /* photographs registered to one scale: each view stays sharp and squeezes as it turns away; the hand-over is short */
+      const e = m * m * (3 - 2 * m), x = Math.min(1, Math.max(0, (m - .38) / .24)), cross = x * x * (3 - 2 * x);
+      imgs.forEach((im, i) => {
+        const op = i === i0 ? 1 - cross : i === i1 ? cross : 0;
+        const sx = i === i0 ? 1 - .16 * e : i === i1 ? .84 + .16 * e : 1;
+        im.style.opacity = op.toFixed(3); im.style.transform = `scaleX(${sx.toFixed(3)})`;
+      });
+      return;
+    }
     imgs.forEach((im, i) => { im.style.opacity = (i === i0 ? 1 - m : i === i1 ? m : 0).toFixed(3); im.style.transform = `scaleX(${(i === i0 ? 1 - 0.12 * m : i === i1 ? 0.88 + 0.12 * m : 1).toFixed(3)})`; });
   }
   function draw() {
@@ -1124,7 +1150,7 @@ function startTurn(el, angles) {
     draw(); raf = requestAnimationFrame(loop);
   }
   const ready = () => Promise.all(imgs.map(im => im.complete && im.naturalWidth ? Promise.resolve() : new Promise(r => { im.onload = r; im.onerror = r; }))) ;
-  if (canvas && n >= 2) ready().then(async () => {
+  if (canvas && n >= 2 && !studio) ready().then(async () => {
     if (!el.isConnected) return;
     const baseSrc = imgs.map(im => /\/dress-\d\.webp(\?|$)/.test(im.src) ? im.src.replace(/dress-(\d)\.webp/, 'dress-base-$1.webp') : null);
     const loadImg = src => new Promise(r => { if (!src) return r(null); const b = new Image(); b.crossOrigin = 'anonymous'; b.onload = () => r(b); b.onerror = () => r(null); b.src = src; });
@@ -1138,7 +1164,6 @@ function startTurn(el, angles) {
       if (li.every(Boolean) && lower.strands && gOk) { try { gl = turnGL3(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
       if (!gl && li.every(Boolean)) { try { gl = turnGL2(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
     }
-    if (studio) { try { gl = tailoringMesh(canvas, imgs); } catch (err) { console.warn(err); } }
     if (!gl) { try { gl = turnGL(canvas, imgs, bases, el.hasAttribute('data-nostand')); } catch (e) { gl = null; } }
     if (gl) { el.classList.add('gl-on'); draw(); }
   });
@@ -1146,7 +1171,7 @@ function startTurn(el, angles) {
   el.addEventListener('pointermove', e => { if (!drag) return; a = drag.a - (e.clientX - drag.x) / 160; const now = performance.now();
     vel = Math.max(-3, Math.min(3, -(e.clientX - drag.lx) / 160 / Math.max(.012, (now - drag.time) / 1000)));
     drag.time = now; drag.lx = e.clientX; });
-  const end = () => { drag = null; idle = 0; el.classList.remove('drag'); };
+  const end = () => { if (drag && studio) { const to = Math.round(a + Math.max(-.45, Math.min(.45, vel * .18))); vel = 0; transition = { from: a, to, start: performance.now() }; } drag = null; idle = 0; el.classList.remove('drag'); };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
   el.turnBy = step => { const to=Math.round(transition ? transition.to : a)+step; vel=0; if(reduced.matches)el.setAngle(to); else transition={from:a,to,start:performance.now()}; };
   el.setAngle = v => { transition=null; a = v; vel = 0; idle = -1e9; draw(); };
@@ -1209,7 +1234,7 @@ const tailoringAngles = [
 ];
 const tailoringPhotoOrder = [0,3,2,1];
 function tailoringSection() {
-  const frames = tailoringAngles.map((angle,i) => `<img src="media/tailoring-view-${tailoringPhotoOrder[i]}.webp" alt="${esc(t(angle))}" style="opacity:${i === 0 ? 1 : 0}">`).join('');
+  const frames = tailoringAngles.map((angle,i) => `<img src="media/tailoring-turn-${tailoringPhotoOrder[i]}.webp" alt="${esc(t(angle))}" style="opacity:${i === 0 ? 1 : 0}">`).join('');
   return `<section class="blk tailoring"><div class="blk-head"><h2>${t(viewText.title)}</h2><p>${t(viewText.hint)}</p></div>
     <div class="tailoring-panel"><div class="turn tailoring-turn"><div class="stage">${frames}</div><canvas class="gl" aria-hidden="true"></canvas><div class="angle"><b></b></div></div></div>
     <div class="turn-controls"><button type="button" data-step="-1" aria-label="${t(viewText.previous)}">‹</button><button type="button" data-photo>${t(viewText.photo)}</button><button type="button" data-step="1" aria-label="${t(viewText.next)}">›</button></div></section>`;
