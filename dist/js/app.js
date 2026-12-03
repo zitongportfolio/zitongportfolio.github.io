@@ -312,11 +312,43 @@ function startVoid(el) {
    3. lace panels — the five-angle lace layer (strands removed), hanging from the hem with spring lag / flare
    4. wax fringe — individual strands rooted on the hem, simulated with verlet physics (gravity, inertia, damping),
       drawn behind and in front of the body */
+// Register each camera to the same hem plane while leaving the neckline at its measured height.
+function registerDressViews(frames, garment, lace, laceAngles) {
+  const heights = garment.map(im => {
+    const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+    const ctx = c.getContext('2d', {willReadFrequently:true}); ctx.drawImage(im, 0, 0);
+    const {data} = ctx.getImageData(0, 0, c.width, c.height), bottom = [];
+    for (let x = Math.floor(c.width * .30); x < c.width * .70; x += 4)
+      for (let y = c.height - 1; y > c.height * .55; y--) {
+        if (data[(y * c.width + x) * 4 + 3] > 200) { bottom.push(y); break; }
+      }
+    bottom.sort((a,b) => a-b); return bottom[Math.floor(bottom.length / 2)];
+  });
+  if (!heights.every(Number.isFinite)) return;
+  const target = heights.reduce((a,b) => a+b) / heights.length;
+  function align(im, from) {
+    const w = im.naturalWidth, h = im.naturalHeight, waist = Math.round(h * .4);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(im, 0,0,w,waist, 0,0,w,waist);
+    ctx.drawImage(im, 0,waist,w,from-waist, 0,waist,w,target-waist);
+    ctx.drawImage(im, 0,from,w,h-from, 0,target,w,h-from);
+    // The renderer accepts decoded images and registered canvas sources.
+    c.naturalWidth = w; c.naturalHeight = h; return c;
+  }
+  const heightAt = angle => {
+    const f = (angle + 4) % 4, i = Math.floor(f);
+    return heights[i] + (heights[(i+1)%4]-heights[i]) * (f-i);
+  };
+  return [frames.map((im,i)=>align(im,heights[i])),garment.map((im,i)=>align(im,heights[i])),lace.map((im,i)=>align(im,heightAt(laceAngles[i])))];
+}
 function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
   const gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: true });
   if (!gl) return null;
   const n = imgs.length, m = low.length, W = imgs[0].naturalWidth, H = imgs[0].naturalHeight;
   if (n !== 4 || !garm || garm.length !== 4) return null;
+  const registered = registerDressViews(imgs, garm, low, lowAng);
+  if (registered) [imgs,garm,low] = registered;
   const all = imgs.concat(low, garm);
   if (all.some(im => !im || im.naturalWidth !== W || im.naturalHeight !== H)) return null;
   const spans = imgs.concat(low).map(turnSpans); if (spans.some(s => !s)) return null;
@@ -349,27 +381,42 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    return vec4(dec(a.rg)-2048.,dec(a.ba),dec(b.rg)-2048.,dec(b.ba));}
   vec2 span(float row,float y){vec4 v=texture2D(sp,vec2((clamp(y,0.,H-1.)+.5)/H,(row+.5)/${ROWS}.0));return vec2(dec(v.rg),dec(v.ba));}
   /* one photo's contribution to a shell point (u,v): projected straight into that photo */
-  void take(sampler2D T,float k,float u,float v,float y,vec2 gn,inout vec4 acc,inout float wsum){
+  void take(sampler2D T,float k,float u,float v,float y,vec2 gn,vec4 h,inout vec4 acc,inout float wsum){
    float tk=k*PI*.5,ck=cos(tk),sk=sin(tk);
    float nzk=-gn.x*sk+gn.y*ck;                                          /* how squarely this photo saw the surface */
    float vis=smoothstep(.04,.55,nzk);
    float d=ang-tk;d=d-2.*PI*floor((d+PI)/(2.*PI));
-   float w=pow(max(cos(d),0.),3.)*vis+1e-5*max(nzk,0.);                 /* closeness of this photo's angle */
-   vec4 c=texture2D(T,vec2((FX+u*ck+v*sk)/W,y/H));
-   acc+=vec4(c.rgb*c.a,c.a)*w;wsum+=w*(c.a>.04?1.:.3);}                /* a photo that shows nothing here counts less */
-  vec4 garment(float x,float y){
+   float w=pow(max(cos(d),0.),2.)*vis+.045*pow(max(nzk,0.),2.);
+   vec2 limits=span(k,y);
+   float axis=abs(ck)>.5?h.y:h.w;
+   float center=h.x*ck+h.z*sk;
+   float sx=mix(limits.x,limits.y,clamp(.5+.5*(u*ck+v*sk-center)/max(axis,1.),0.,1.));
+   vec2 coord=vec2(sx/W,y/H);
+   vec4 c=texture2D(T,coord);
+   // Broad luminance changes follow the photographed folds. Keep lace detail in the original texture.
+   vec3 lum=vec3(.299,.587,.114);
+   float dark=dot(c.rgb,lum);
+   vec4 side=texture2D(T,coord+vec2(6./W,-4./H));
+   float slope=(dot(side.rgb,lum)-dark)*side.a;
+   coord.x+=sin(d)*c.a*clamp((dark-.69)*20.,-5.,5.)/W;
+   c=texture2D(T,coord);c.rgb*=1.+clamp(slope*sin(d)*.7,-.085,.085);
+   float coverage=smoothstep(.015,.65,c.a);
+   acc+=vec4(c.rgb,1.)*w*c.a;
+   wsum+=w*mix(.065,1.,coverage);
+  }
+  vec4 garment(float x,float y,float face){
    vec4 h=hull(y);float cu=h.x,A=max(h.y,2.),cv=h.z,B=max(h.w,2.);
    float c=cos(ang),s=sin(ang),xq=x-FX-(cu*c+cv*s);
    float sil=sqrt(A*A*c*c+B*B*s*s),cov=clamp(sil-abs(xq)+.5,0.,1.);
    if(cov<=0.)return vec4(0.);
    float qa=s*s/(A*A)+c*c/(B*B),qb=2.*xq*(-c*s/(A*A)+s*c/(B*B)),qc=xq*xq*(c*c/(A*A)+s*s/(B*B))-1.;
-   float zq=(-qb+sqrt(max(qb*qb-4.*qa*qc,0.)))/(2.*qa);
+   float zq=(-qb+face*sqrt(max(qb*qb-4.*qa*qc,0.)))/(2.*qa);
    float lu=xq*c-zq*s,lv=xq*s+zq*c,u=cu+lu,v=cv+lv;
    vec2 gn=normalize(vec2(lu/(A*A),lv/(B*B)));
    vec4 acc=vec4(0.);float ws=0.;
-   take(g0,0.,u,v,y,gn,acc,ws);take(g1,1.,u,v,y,gn,acc,ws);take(g2,2.,u,v,y,gn,acc,ws);take(g3,3.,u,v,y,gn,acc,ws);
+   take(g0,0.,u,v,y,gn,h,acc,ws);take(g1,1.,u,v,y,gn,h,acc,ws);take(g2,2.,u,v,y,gn,h,acc,ws);take(g3,3.,u,v,y,gn,h,acc,ws);
    float a=acc.a/max(ws,1e-6);
-   return vec4(acc.rgb/max(acc.a,1e-6),a*cov);}
+   return vec4(acc.rgb/max(acc.a,1e-6),min(a,1.)*cov);}
   vec4 dressForm(float x,float y){
    if(y<128.||y>540.)return vec4(0.);
    vec3 P=rad(y),P0=rad(y-1.),P1=rad(y+1.);
@@ -416,10 +463,15 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    vec2 sa=span(rA,y),sb=span(rB,y);float e=.5-.5*cos(PI*t);
    float Lo=mix(sa.x,sb.x,e),Ro=mix(sa.y,sb.y,e),co=(Lo+Ro)*.5,ro=max((Ro-Lo)*.5,1.);
    float hem=mix(hA,hB,t);
-   vec4 up=pair(g0,g1,rA,rB,x,y,co,ro,PI*.5,t,0.);
-   float mU=1.-smoothstep(hem+50.,hem+80.,y);                 /* the photos are already trimmed along the skirt edge */
-   vec4 col=vec4(up.rgb*up.a*mU,up.a*mU);
+   vec4 up=garment(x,y,1.);
+   vec4 col=vec4(up.rgb*up.a,up.a);
    vec4 fm=dressForm(x,y);col+=fm*(1.-col.a);
+   // At the armholes the far rim is visible behind the form. Its inner face
+   // occupies the rear intersection of the same shell, with a softer light.
+   if(y>178. && y<640. && col.a<.97){
+     vec4 lining=garment(x,y,-1.);
+     col+=vec4(lining.rgb*.86*lining.a,lining.a)*(1.-col.a);
+   }
    float kL=smoothstep(hem-150.,hem-110.,y);                  /* lace starts tucked up behind the skirt, so no gap can open */
    if(kL>0.){
     float d=clamp((y-hem)/460.,0.,1.3),p=pow(d,1.45);
@@ -428,7 +480,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
     /* lace panels are heavier and shorter than the wax threads: a calmer swing */
     float du=.6*mix(lag1,lag2,.5+.5*nz)*p+.008*sin(tm*1.6+g*7.)*p;
     float fl=1.+.6*flare*p*(.85+.15*nz);
-    float hemL=mix(hC,hD,t2),yl=hemL+(y-hem)*(1.+.55*(fl-1.));
+    float yl=y+(y-hem)*.55*(fl-1.);
     vec4 lo=pair(tC,tD,rC,rD,x,yl,co,ro*fl,st2,t2,du);
     /* lace stays a trim near the hem: long panels from different photos would cross-fade into ghosts while turning */
     float la=lo.a*kL*(1.-smoothstep(hem+120.,hem+230.,y));
@@ -509,6 +561,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
     const y = Math.max(best.y - 22, yh - 200);
     return { u: best.u, v: best.v, y, hidden: yh - y }; };
   strands.forEach(s => { s.root = rootObj(s); s.len += Math.max(0, s.root.hidden); });   /* the part tucked under the skirt is extra length */
+  if (registered) for (const layer of registered) for (const src of layer) { src.width=1; src.height=1; }
   const world = (o, th) => { const c = Math.cos(th), s = Math.sin(th); return [o.u * c + o.v * s, o.y, -o.u * s + o.v * c]; };
   let simTh = 0, simInit = false, lastT = null, simTime = 0;
   const resetStrands = th => { strands.forEach(s => { const r = world(s.root, th), dl = s.len / SEG; s.P = []; s.Q = []; for (let j = 0; j <= SEG; j++) { const p = [r[0], r[1] + j * dl, r[2]]; s.P.push(p); s.Q.push(p.slice()); } }); simTh = th; simInit = true; };
@@ -605,8 +658,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
     drawStrands(false, angw); drawStrands(true, angw);
     gl.useProgram(pr);
     const i0 = Math.floor(ff) % n, i1 = (i0 + 1) % n, fr = ff - Math.floor(ff);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, gT[i0]);
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, gT[i1]);
+    for (let k=0;k<4;k++) { gl.activeTexture(gl.TEXTURE0+k); gl.bindTexture(gl.TEXTURE_2D,gT[k]); }
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, lT[j]);
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, lT[j1]);
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, hlT);
@@ -901,11 +953,136 @@ function turnGL(canvas, imgs, bases, noStand = false) {
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
 }
+// Build an orbitable garment from measured horizontal sections. Each sleeve has
+// its own depth and cuff; the jacket overlaps the skirt in the depth buffer.
+function tailoringMesh(canvas, photos) {
+  const gl = canvas.getContext('webgl', {alpha:true, antialias:true, depth:true});
+  if (!gl || photos.some(p => !p.naturalWidth)) return null;
+  const W = 900, H = 1500, axis = [468,433,433,466];
+  // Image order is front, right, back, left. Align neck, shoulder, waist,
+  // cuff, jacket hem and skirt hem separately to remove camera tilt/scale.
+  const levels = [30,145,230,495,665,765,1095,1112];
+  const cameraY = [
+    [30,145,230,495,665,765,1095,1112],
+    [30,145,245,540,790,838,1273,1293],
+    [30,145,240,540,770,855,1194,1214],
+    [30,145,250,540,754,850,1233,1251]
+  ];
+  function interpolate(x, keys, values) {
+    let i=0; while (i<keys.length-2 && x>keys[i+1]) i++;
+    const f=Math.max(0,Math.min(1,(x-keys[i])/(keys[i+1]-keys[i])));
+    return values[i]*(1-f)+values[i+1]*f;
+  }
+  const rgba=photos.map(im=>{
+    const c=document.createElement('canvas'); c.width=W; c.height=H;
+    const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(im,0,0,W,H);
+    return ctx.getImageData(0,0,W,H).data;
+  });
+  function rowRange(k,y) {
+    const a=rgba[k],row=Math.min(H-1,Math.max(0,Math.round(y)))*W;
+    let lo=W,hi=0;
+    for(let x=0;x<W;x++) if(a[(row+x)*4+3]>185){lo=Math.min(lo,x);hi=x;}
+    return hi>lo?[lo,hi]:[axis[k]-1,axis[k]+1];
+  }
+  const sleeveY=[208,235,310,410,495,600,665,704];
+  // Sleeve seams traced in the two broad views. Values are x coordinates
+  // on the source photos after registering their height landmarks.
+  const seams=[
+    [[306,297,310,321,312,299,290,284],[634,632,619,611,622,631,633,636]],
+    null,
+    [[253,248,244,253,252,244,238,238],[603,607,594,598,604,604,606,610]],
+    null
+  ];
+  const sideArm=[[.12,.20,.27,.25,.20,.15,.12,.1],[.78,.87,.91,.89,.84,.80,.78,.76]];
+  function bounds(k,y,part) {
+    const sy=interpolate(y,levels,cameraY[k]), [l,r]=rowRange(k,sy);
+    const width=r-l;
+    if(y<208||y>704||part==='skirt')return [l,r,sy];
+    if(k%2===0){
+      const seam=seams[k].map(v=>interpolate(y,sleeveY,v));
+      if(part==='jacket'){
+        // Through the cuff rows, exclude detached sleeve islands from the torso.
+        // Otherwise the jacket widens by a sleeve-width on the very last cuff row.
+        const fade=Math.min(1,Math.max(0,(y-208)/80));
+        if(y>390){
+          const row=Math.round(sy)*W, mask=rgba[k];
+          let lo=Math.round((seam[0]+seam[1])*.5),hi=lo;
+          while(lo>l&&mask[(row+lo-1)*4+3]>120)lo--;
+          while(hi<r&&mask[(row+hi+1)*4+3]>120)hi++;
+          if(hi-lo>80)return [Math.max(lo,seam[0]-10),Math.min(hi,seam[1]+10),sy];
+        }
+        return [l+(Math.max(l,seam[0])-l)*fade,r+(Math.min(r,seam[1])-r)*fade,sy];
+      }
+      const left=(part==='left')===(k===0);
+      return left?[l,Math.max(l+1,Math.min(seam[0],r)),sy]:[Math.min(r-1,Math.max(seam[1],l)),r,sy];
+    }
+    if(part==='jacket')return [l,r,sy];
+    return [l+width*interpolate(y,sleeveY,sideArm[0]),l+width*interpolate(y,sleeveY,sideArm[1]),sy];
+  }
+  const vertices=[],indices=[], around=80;
+  function surface(part,top,bottom) {
+    const rows=Math.ceil((bottom-top)/5),base=vertices.length/13;
+    for(let j=0;j<=rows;j++){
+      const y=top+(bottom-top)*j/rows;
+      const b=photos.map((_,k)=>bounds(k,y,part));
+      const center=k=>(b[k][0]+b[k][1])/2-axis[k];
+      const radius=k=>Math.max(1,(b[k][1]-b[k][0])/2);
+      const cx=(center(0)-center(2))/2,cz=(center(1)-center(3))/2;
+      const rx=(radius(0)+radius(2))/2,rz=(radius(1)+radius(3))/2;
+      for(let i=0;i<=around;i++){
+        const phi=i*2*Math.PI/around, si=Math.sin(phi),co=Math.cos(phi);
+        const project=[si,co,-si,-co], uv=[];
+        for(let k=0;k<4;k++)uv.push(((b[k][0]+b[k][1])/2+radius(k)*project[k])/W,b[k][2]/H);
+        const sleeve=part==='left'||part==='right';
+        // Both cuffs curve round the wrist. Blend the sleeve cap into the shoulder seam.
+        const cap=sleeve?Math.min(1,.08+(y-top)/38):1;
+        vertices.push(cx+rx*si*cap,y+(sleeve?5*co:0),cz+rz*co*cap,si/rx,co/rz,...uv);
+        if(i<around&&j<rows){const v=base+j*(around+1)+i;indices.push(v,v+around+1,v+1,v+1,v+around+1,v+around+2);}
+      }
+    }
+  }
+  surface('skirt',739,1112);surface('jacket',30,766);
+  surface('left',215,673);surface('right',215,691);
+  const vs='attribute vec3 pos; attribute vec2 normal;attribute vec4 uv01,uv23;uniform vec2 rot;varying vec4 a,b;varying vec2 n;void main(){float x=dot(pos.xz,rot);float z=dot(pos.xz,vec2(-rot.y,rot.x));gl_Position=vec4(x/360.,1.-(pos.y+32.)/600.,-z/550.,1.);a=uv01;b=uv23;n=normalize(normal);}';
+  const fs='precision highp float;uniform sampler2D front,rightView,back,leftView;uniform vec2 rot;varying vec4 a,b;varying vec2 n;void main(){vec4 v=vec4(n.y,-n.x,-n.y,n.x);vec4 dir=vec4(rot.x,rot.y,-rot.x,-rot.y);vec4 w=pow(max(v,vec4(0.)),vec4(1.8))*(.10+pow(max(dir,vec4(0.)),vec4(2.)));vec4 A=texture2D(front,a.xy),B=texture2D(rightView,a.zw),C=texture2D(back,b.xy),D=texture2D(leftView,b.zw);w*=smoothstep(vec4(.04),vec4(.84),vec4(A.a,B.a,C.a,D.a));float sum=dot(w,vec4(1.));if(sum<.012)discard;vec3 color=(A.rgb*w.x+B.rgb*w.y+C.rgb*w.z+D.rgb*w.w)/sum;float facing=dot(normalize(n),vec2(-rot.y,rot.x));if(facing<0.)discard;gl_FragColor=vec4(color*(.92+.08*smoothstep(0.,.8,facing)),1.);}';
+  const program=gl.createProgram();
+  for(const [kind,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
+    const shader=gl.createShader(kind); gl.shaderSource(shader,src);gl.compileShader(shader);
+    if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program,shader);
+  }
+  gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.STATIC_DRAW);
+  for(const [name,count,offset] of [['pos',3,0],['normal',2,3],['uv01',4,5],['uv23',4,9]]){
+    const loc=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,count,gl.FLOAT,false,52,offset*4);
+  }
+  const ib=gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
+  ['front','rightView','back','leftView'].forEach((name,k)=>{
+    gl.activeTexture(gl.TEXTURE0+k);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,photos[k]);
+    for(const param of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,param,gl.CLAMP_TO_EDGE);
+    for(const param of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,param,gl.LINEAR);
+    gl.uniform1i(gl.getUniformLocation(program,name),k);
+  });
+  const rotation=gl.getUniformLocation(program,'rot');gl.enable(gl.DEPTH_TEST);
+  canvas.dataset.renderer='tailoring-mesh';
+  return f=>{
+    const r=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);
+    const w=Math.max(1,Math.round(r.width*d)),h=Math.max(1,Math.round(r.height*d));
+    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+    gl.viewport(0,0,w,h);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    const rad=f*Math.PI/2;gl.uniform2f(rotation,Math.cos(rad),Math.sin(rad));
+    gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_SHORT,0);
+  };
+}
+
 function startTurn(el, angles) {
   const imgs = [...el.querySelectorAll('.stage img')], n = imgs.length, label = el.querySelector('.angle b');
   const canvas = el.querySelector('canvas.gl');
   let a = 0, drag = null, idle = 2, raf, vel = 0, lastLab = '', gl = null, last = performance.now();
   const studio = el.classList.contains('tailoring-turn');
+  let transition=null;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const SPEED = studio ? 0 : 0.18;
   let previousAngle = a, sway = 0, swayVelocity = 0;
@@ -922,7 +1099,11 @@ function startTurn(el, angles) {
   }
   function loop(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    if (!drag) {
+    if (transition) {
+      const f=Math.min(1,(now-transition.start)/460);
+      a=transition.from+(transition.to-transition.from)*f*f*(3-2*f);
+      if(f===1)transition=null;
+    } else if (!drag) {
       idle += dt;
       const speed = reduced.matches ? 0 : SPEED * Math.min(1, Math.max(0, idle - 1) / 1.2);
       a += (speed + vel) * dt;
@@ -957,16 +1138,18 @@ function startTurn(el, angles) {
       if (li.every(Boolean) && lower.strands && gOk) { try { gl = turnGL3(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
       if (!gl && li.every(Boolean)) { try { gl = turnGL2(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
     }
+    if (studio) { try { gl = tailoringMesh(canvas, imgs); } catch (err) { console.warn(err); } }
     if (!gl) { try { gl = turnGL(canvas, imgs, bases, el.hasAttribute('data-nostand')); } catch (e) { gl = null; } }
     if (gl) { el.classList.add('gl-on'); draw(); }
   });
-  el.addEventListener('pointerdown', e => { if (e.target.closest('a, button')) return; e.stopPropagation(); drag = { x: e.clientX, a, lx: e.clientX, time: performance.now() }; idle = 0; vel = 0; el.setPointerCapture(e.pointerId); el.classList.add('drag'); });
+  el.addEventListener('pointerdown', e => { if (e.target.closest('a, button')) return; e.stopPropagation(); transition=null; drag = { x: e.clientX, a, lx: e.clientX, time: performance.now() }; idle = 0; vel = 0; el.setPointerCapture(e.pointerId); el.classList.add('drag'); });
   el.addEventListener('pointermove', e => { if (!drag) return; a = drag.a - (e.clientX - drag.x) / 160; const now = performance.now();
     vel = Math.max(-3, Math.min(3, -(e.clientX - drag.lx) / 160 / Math.max(.012, (now - drag.time) / 1000)));
     drag.time = now; drag.lx = e.clientX; });
   const end = () => { drag = null; idle = 0; el.classList.remove('drag'); };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
-  el.setAngle = v => { a = v; vel = 0; idle = -1e9; draw(); };
+  el.turnBy = step => { const to=Math.round(transition ? transition.to : a)+step; vel=0; if(reduced.matches)el.setAngle(to); else transition={from:a,to,start:performance.now()}; };
+  el.setAngle = v => { transition=null; a = v; vel = 0; idle = -1e9; draw(); };
   el.getAngle = () => ((a % n) + n) % n;
   raf = requestAnimationFrame(loop);
   cleanup.push(() => cancelAnimationFrame(raf));
@@ -1024,8 +1207,9 @@ const tailoringAngles = [
   {en:'Back',zh:'背面',es:'Espalda',fr:'Dos',it:'Dietro'},
   {en:'Side II',zh:'侧面二',es:'Perfil II',fr:'Profil II',it:'Lato II'}
 ];
+const tailoringPhotoOrder = [0,3,2,1];
 function tailoringSection() {
-  const frames = tailoringAngles.map((angle,i) => `<img src="media/tailoring-view-${i}.webp" alt="${esc(t(angle))}" style="opacity:${i === 0 ? 1 : 0}">`).join('');
+  const frames = tailoringAngles.map((angle,i) => `<img src="media/tailoring-view-${tailoringPhotoOrder[i]}.webp" alt="${esc(t(angle))}" style="opacity:${i === 0 ? 1 : 0}">`).join('');
   return `<section class="blk tailoring"><div class="blk-head"><h2>${t(viewText.title)}</h2><p>${t(viewText.hint)}</p></div>
     <div class="tailoring-panel"><div class="turn tailoring-turn"><div class="stage">${frames}</div><canvas class="gl" aria-hidden="true"></canvas><div class="angle"><b></b></div></div></div>
     <div class="turn-controls"><button type="button" data-step="-1" aria-label="${t(viewText.previous)}">‹</button><button type="button" data-photo>${t(viewText.photo)}</button><button type="button" data-step="1" aria-label="${t(viewText.next)}">›</button></div></section>`;
@@ -1033,8 +1217,8 @@ function tailoringSection() {
 function bindTailoring() {
   const el = app.querySelector('.tailoring-turn');
   startTurn(el,tailoringAngles);
-  for (const btn of app.querySelectorAll('[data-step]')) btn.onclick = () => el.setAngle(Math.round(el.getAngle()) + Number(btn.dataset.step));
-  app.querySelector('[data-photo]').onclick = () => openLB(tailoringAngles.map((angle,i) => ['tailoring-detail-'+i,angle]),Math.round(el.getAngle()) % 4);
+  for (const btn of app.querySelectorAll('[data-step]')) btn.onclick = () => el.turnBy(Number(btn.dataset.step));
+  app.querySelector('[data-photo]').onclick = () => openLB(tailoringAngles.map((angle,i) => ['tailoring-detail-'+tailoringPhotoOrder[i],angle]),Math.round(el.getAngle()) % 4);
 }
 function bindDrapingRail() {
   const rail = app.querySelector('.drape-rail');
