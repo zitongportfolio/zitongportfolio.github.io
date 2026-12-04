@@ -1317,127 +1317,203 @@ function turnGL(canvas, imgs, bases, noStand = false) {
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
 }
-// Build an orbitable garment from measured horizontal sections. Each sleeve has
-// its own depth and cuff; the jacket overlaps the skirt in the depth buffer.
-function tailoringMesh(canvas, photos) {
-  const gl = canvas.getContext('webgl', {alpha:true, antialias:true, depth:true});
+// The suit in the round: one body section per height fitted to the four outlines, two sleeves as round
+// cylinders measured in the front and back photographs, and every visible point coloured by the one
+// photograph that faces it and is not hidden from it by a sleeve or the body.
+function suitGL(canvas, photos) {
+  const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true });
   if (!gl || photos.some(p => !p.naturalWidth)) return null;
-  const W = 900, H = 1500, axis = [468,433,433,466];
-  // Image order is front, right, back, left. Align neck, shoulder, waist,
-  // cuff, jacket hem and skirt hem separately to remove camera tilt/scale.
-  const levels = [30,145,230,495,665,765,1095,1112];
-  const cameraY = [
-    [30,145,230,495,665,765,1095,1112],
-    [30,145,245,540,790,838,1273,1293],
-    [30,145,240,540,770,855,1194,1214],
-    [30,145,250,540,754,850,1233,1251]
-  ];
-  function interpolate(x, keys, values) {
-    let i=0; while (i<keys.length-2 && x>keys[i+1]) i++;
-    const f=Math.max(0,Math.min(1,(x-keys[i])/(keys[i+1]-keys[i])));
-    return values[i]*(1-f)+values[i+1]*f;
-  }
-  const rgba=photos.map(im=>{
-    const c=document.createElement('canvas'); c.width=W; c.height=H;
-    const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(im,0,0,W,H);
-    return ctx.getImageData(0,0,W,H).data;
-  });
-  function rowRange(k,y) {
-    const a=rgba[k],row=Math.min(H-1,Math.max(0,Math.round(y)))*W;
-    let lo=W,hi=0;
-    for(let x=0;x<W;x++) if(a[(row+x)*4+3]>185){lo=Math.min(lo,x);hi=x;}
-    return hi>lo?[lo,hi]:[axis[k]-1,axis[k]+1];
-  }
-  const sleeveY=[208,235,310,410,495,600,665,704];
-  // Sleeve seams traced in the two broad views. Values are x coordinates
-  // on the source photos after registering their height landmarks.
-  const seams=[
-    [[306,297,310,321,312,299,290,284],[634,632,619,611,622,631,633,636]],
-    null,
-    [[253,248,244,253,252,244,238,238],[603,607,594,598,604,604,606,610]],
-    null
-  ];
-  const sideArm=[[.12,.20,.27,.25,.20,.15,.12,.1],[.78,.87,.91,.89,.84,.80,.78,.76]];
-  function bounds(k,y,part) {
-    const sy=interpolate(y,levels,cameraY[k]), [l,r]=rowRange(k,sy);
-    const width=r-l;
-    if(y<208||y>704||part==='skirt')return [l,r,sy];
-    if(k%2===0){
-      const seam=seams[k].map(v=>interpolate(y,sleeveY,v));
-      if(part==='jacket'){
-        // Through the cuff rows, exclude detached sleeve islands from the torso.
-        // Otherwise the jacket widens by a sleeve-width on the very last cuff row.
-        const fade=Math.min(1,Math.max(0,(y-208)/80));
-        if(y>390){
-          const row=Math.round(sy)*W, mask=rgba[k];
-          let lo=Math.round((seam[0]+seam[1])*.5),hi=lo;
-          while(lo>l&&mask[(row+lo-1)*4+3]>120)lo--;
-          while(hi<r&&mask[(row+hi+1)*4+3]>120)hi++;
-          if(hi-lo>80)return [Math.max(lo,seam[0]-10),Math.min(hi,seam[1]+10),sy];
-        }
-        return [l+(Math.max(l,seam[0])-l)*fade,r+(Math.min(r,seam[1])-r)*fade,sy];
-      }
-      const left=(part==='left')===(k===0);
-      return left?[l,Math.max(l+1,Math.min(seam[0],r)),sy]:[Math.min(r-1,Math.max(seam[1],l)),r,sy];
-    }
-    if(part==='jacket')return [l,r,sy];
-    return [l+width*interpolate(y,sleeveY,sideArm[0]),l+width*interpolate(y,sleeveY,sideArm[1]),sy];
-  }
-  const vertices=[],indices=[], around=80;
-  function surface(part,top,bottom) {
-    const rows=Math.ceil((bottom-top)/5),base=vertices.length/13;
-    for(let j=0;j<=rows;j++){
-      const y=top+(bottom-top)*j/rows;
-      const b=photos.map((_,k)=>bounds(k,y,part));
-      const center=k=>(b[k][0]+b[k][1])/2-axis[k];
-      const radius=k=>Math.max(1,(b[k][1]-b[k][0])/2);
-      const cx=(center(0)-center(2))/2,cz=(center(1)-center(3))/2;
-      const rx=(radius(0)+radius(2))/2,rz=(radius(1)+radius(3))/2;
-      for(let i=0;i<=around;i++){
-        const phi=i*2*Math.PI/around, si=Math.sin(phi),co=Math.cos(phi);
-        const project=[si,co,-si,-co], uv=[];
-        for(let k=0;k<4;k++)uv.push(((b[k][0]+b[k][1])/2+radius(k)*project[k])/W,b[k][2]/H);
-        const sleeve=part==='left'||part==='right';
-        // Both cuffs curve round the wrist. Blend the sleeve cap into the shoulder seam.
-        const cap=sleeve?Math.min(1,.08+(y-top)/38):1;
-        vertices.push(cx+rx*si*cap,y+(sleeve?5*co:0),cz+rz*co*cap,si/rx,co/rz,...uv);
-        if(i<around&&j<rows){const v=base+j*(around+1)+i;indices.push(v,v+around+1,v+1,v+1,v+around+1,v+around+2);}
-      }
+  const W = 900, H = 1500, FX = 450;
+  const rgba = photos.map(im => { const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, W, H); return x.getImageData(0, 0, W, H).data; });
+  /* opaque runs of every row in every photograph */
+  const runs = rgba.map(d => { const R = []; for (let y = 0; y < H; y++) { const r = []; let s = -1;
+      for (let x = 0; x <= W; x++) { const on = x < W && d[(y * W + x) * 4 + 3] > 128; if (on && s < 0) s = x; if (!on && s >= 0) { if (x - s > 3) r.push([s, x - 1]); s = -1; } }
+      R.push(r); } return R; });
+  const ext = runs.map(R => R.map(r => r.length ? [r[0][0], r[r.length - 1][1]] : null));
+  const NaNs = () => new Float32Array(H).fill(NaN);
+  const gauss = (A, sg) => { const r = Math.ceil(sg * 3), o = new Float32Array(H); for (let y = 0; y < H; y++) { let a = 0, w = 0; for (let k = -r; k <= r; k++) { const q = y + k; if (q < 0 || q >= H || isNaN(A[q])) continue; const e = Math.exp(-k * k / (2 * sg * sg)); a += A[q] * e; w += e; } o[y] = w > 0 ? a / w : NaN; } return o; };
+  const fill = A => { let l = NaN; for (let y = 0; y < H; y++) { if (!isNaN(A[y])) l = A[y]; else A[y] = l; } l = NaN; for (let y = H - 1; y >= 0; y--) { if (!isNaN(A[y])) l = A[y]; else A[y] = isNaN(l) ? 0 : l; } return A; };
+  /* axis: opposite photographs share one centre per height */
+  const off = [0, 1, 2, 3].map(() => new Float32Array(H));
+  for (const [a, b] of [[0, 2], [1, 3]]) { const d = NaNs();
+    for (let y = 120; y < H; y++) { const ea = ext[a][y], eb = ext[b][y]; if (!ea || !eb) continue; d[y] = (((ea[0] + ea[1]) / 2 - FX) - (FX - (eb[0] + eb[1]) / 2)) / 2; }
+    const g = fill(gauss(d, 40)); for (let y = 0; y < H; y++) { const v = Math.max(-30, Math.min(30, g[y])); off[a][y] = v; off[b][y] = -v; } }
+  /* sleeves: rows where the front and back photographs show three runs (sleeve, body, sleeve) */
+  const arm = [0, 1].map(() => ({ u: NaNs(), r: NaNs() }));
+  const bodyU = [NaNs(), NaNs()];   /* body half-widths +u, -u where the sleeves hang free */
+  /* a sleeve is a narrow run at the outer edge of a row, apart from the body run */
+  const sideRun = (r, right) => { if (r.length < 2) return null; const o = right ? r[r.length - 1] : r[0], n = right ? r[r.length - 2] : r[1];
+    return o[1] - o[0] < 140 && (right ? o[0] - n[1] : n[0] - o[1]) > 2 ? { arm: o, body: right ? n[1] : n[0] } : null; };
+  for (let y = 200; y < 820; y++) {   /* between shoulder and jacket hem: the stand's legs below are not sleeves */
+    const f = runs[0][y], b = runs[2][y], of = off[0][y], ob = off[2][y];
+    /* +u sleeve: right run in the front photograph (x = FX + u), left run in the back photograph (x = FX - u) */
+    const fp = sideRun(f, true), bp = sideRun(b, false), fm = sideRun(f, false), bm = sideRun(b, true);
+    const cand = [[fp, bp, 0, 1], [fm, bm, 1, -1]];
+    for (const [fa, ba, s, sg] of cand) {
+      const us = [], rs = [], bs = [];
+      if (fa) { const a0 = fa.arm[0] - of - FX, a1 = fa.arm[1] - of - FX; us.push((a0 + a1) / 2); rs.push((a1 - a0) / 2); bs.push(sg * (fa.body - of - FX)); }
+      if (ba) { const a0 = FX - (ba.arm[1] - ob), a1 = FX - (ba.arm[0] - ob); us.push((a0 + a1) / 2); rs.push((a1 - a0) / 2); bs.push(sg * (FX - (ba.body - ob))); }
+      if (!us.length) continue;
+      arm[s].u[y] = us.reduce((a, v) => a + v) / us.length; arm[s].r[y] = rs.reduce((a, v) => a + v) / rs.length;
+      bodyU[s][y] = Math.min(...bs) - 3;   /* the body stops short of the gap under the sleeve */
     }
   }
-  surface('skirt',739,1112);surface('jacket',30,766);
-  surface('left',215,673);surface('right',215,691);
-  const vs='attribute vec3 pos; attribute vec2 normal;attribute vec4 uv01,uv23;uniform vec2 rot;varying vec4 a,b;varying vec2 n;void main(){float x=dot(pos.xz,rot);float z=dot(pos.xz,vec2(-rot.y,rot.x));gl_Position=vec4(x/360.,1.-(pos.y+32.)/600.,-z/550.,1.);a=uv01;b=uv23;n=normalize(normal);}';
-  const fs='precision highp float;uniform sampler2D front,rightView,back,leftView;uniform vec2 rot;varying vec4 a,b;varying vec2 n;void main(){vec4 v=vec4(n.y,-n.x,-n.y,n.x);vec4 dir=vec4(rot.x,rot.y,-rot.x,-rot.y);vec4 w=pow(max(v,vec4(0.)),vec4(1.8))*(.10+pow(max(dir,vec4(0.)),vec4(2.)));vec4 A=texture2D(front,a.xy),B=texture2D(rightView,a.zw),C=texture2D(back,b.xy),D=texture2D(leftView,b.zw);w*=smoothstep(vec4(.04),vec4(.84),vec4(A.a,B.a,C.a,D.a));float sum=dot(w,vec4(1.));if(sum<.012)discard;vec3 color=(A.rgb*w.x+B.rgb*w.y+C.rgb*w.z+D.rgb*w.w)/sum;float facing=dot(normalize(n),vec2(-rot.y,rot.x));if(facing<0.)discard;gl_FragColor=vec4(color*(.92+.08*smoothstep(0.,.8,facing)),1.);}';
-  const program=gl.createProgram();
-  for(const [kind,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
-    const shader=gl.createShader(kind); gl.shaderSource(shader,src);gl.compileShader(shader);
-    if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
-    gl.attachShader(program,shader);
+  const armRows = arm.map(A => { const ys = []; for (let y = 0; y < H; y++) if (!isNaN(A.u[y])) ys.push(y); return ys; });
+  const y0 = Math.min(...armRows.map(r => { const c = r.filter(y => y > 300); return c.length ? c[0] : r[0]; })), y1s = armRows.map(r => r[r.length - 1]);
+  const shoulder = (() => { for (let y = 100; y < H; y++) { const e = ext[0][y]; if (e && e[1] - e[0] > 0.8 * (ext[0][y0][1] - ext[0][y0][0])) return y; } return y0 - 150; })();
+  /* above the armpit the sleeve cap hangs from the shoulder edge with the radius it has at the armpit */
+  arm.forEach((A, s) => { const ya = armRows[s].find(y => y > 300 && !isNaN(A.u[y])) || y0, r0 = A.r[ya], u0 = A.u[ya];
+    for (let y = shoulder; y < ya; y++) { const e = ext[0][y], eb = ext[2][y]; if (!e || !eb) continue;
+      const edge = s === 0 ? Math.max(e[1] - off[0][y] - FX, FX - (eb[0] - off[2][y])) : Math.min(e[0] - off[0][y] - FX, FX - (eb[1] - off[2][y]));
+      if (!isNaN(A.u[y])) continue;   /* rows where the sleeve already hangs apart keep their measurement */
+      const t = (y - shoulder) / Math.max(1, ya - shoulder), rr = r0 * (0.75 + 0.25 * t);
+      A.r[y] = rr; A.u[y] = s === 0 ? Math.min(edge - rr, u0 + (edge - rr - u0)) : Math.max(edge + rr, u0 + (edge + rr - u0)); }
+    const rs = []; for (let y = 0; y < H; y++) if (!isNaN(A.r[y])) rs.push(A.r[y]); rs.sort((a, b) => a - b); const rMed = rs[rs.length >> 1] || 40;
+    for (let y = 0; y < H; y++) if (!isNaN(A.r[y])) A.r[y] = Math.min(A.r[y], rMed * 1.15);   /* the cuff flare is not a fatter arm */
+    const sm = gauss(A.u, 8), sr = gauss(A.r, 8); for (let y = 0; y < H; y++) if (!isNaN(A.u[y])) { A.u[y] = sm[y]; A.r[y] = sr[y]; } });
+  /* body section: radii from the four outlines; between shoulder and armpit the width narrows from the shoulders to the free-hanging body */
+  const q = [0, 1, 2, 3].map(() => new Float32Array(H)), qo = [0, 1, 2, 3].map(() => new Float32Array(H));
+  const bU = bodyU.map(A => fill(gauss(A, 6)));
+  for (let y = 0; y < H; y++) {
+    const g = (k, side) => { const e = ext[k][y]; return e ? e[side] - off[k][y] : NaN; };
+    const P = [[g(0, 1) - FX, FX - g(2, 0)], [FX - g(0, 0), g(2, 1) - FX], [g(1, 1) - FX, FX - g(3, 0)], [FX - g(1, 0), g(3, 1) - FX]];
+    P.forEach(([a, b], k) => { const ok = [a, b].filter(v => !isNaN(v)); q[k][y] = ok.length === 2 ? Math.min(a, b) : (ok[0] || 0); qo[k][y] = ok.length ? Math.max(...ok) : 0; });
+    const armsHere = y >= shoulder && y <= Math.max(...y1s);
+    if (armsHere) for (const k of [0, 1]) { const t = Math.min(1, Math.max(0, (y - shoulder) / Math.max(1, y0 - shoulder))), s = t * t * (3 - 2 * t);
+      const bw = !isNaN(bodyU[k][y]) ? bodyU[k][y] : bU[k][y]; const full = q[k][y];
+      const target = Math.min(full, bw + 6); q[k][y] = full + (target - full) * s; qo[k][y] = Math.max(q[k][y], qo[k][y] + (target - qo[k][y]) * s); }
   }
-  gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
-  gl.useProgram(program);
-  const vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.STATIC_DRAW);
-  for(const [name,count,offset] of [['pos',3,0],['normal',2,3],['uv01',4,5],['uv23',4,9]]){
-    const loc=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,count,gl.FLOAT,false,52,offset*4);
+  const smooth = A => { const m = new Float32Array(H); for (let y = 0; y < H; y++) { let v = -1e9; for (let k = -4; k <= 4; k++) v = Math.max(v, A[Math.min(H - 1, Math.max(0, y + k))]); m[y] = v; } return gauss(m, 3); };
+  const qi = q.map(smooth), qs = qo.map(smooth);
+  /* sleeve depth: where each sleeve lies front-to-back, read off the side photograph that faces it
+     (front and back edge in that photograph's pixels at a few heights; the sleeves hang behind the bust) */
+  const sideEdges = [{ k: 3, p: [[250, 405, 550], [300, 403, 558], [400, 400, 560], [500, 400, 552], [600, 400, 548], [700, 405, 545], [780, 410, 545]] },
+                     { k: 1, p: [[250, 310, 450], [300, 305, 462], [400, 303, 468], [500, 312, 472], [600, 328, 474], [700, 342, 476], [780, 352, 480]] }];
+  const armV = [NaNs(), NaNs()], armRV = [NaNs(), NaNs()];
+  sideEdges.forEach(({ k, p }, s) => { for (let y = 0; y < H; y++) {
+    let i = 0; while (i < p.length - 2 && y > p[i + 1][0]) i++;
+    const t = Math.min(1, Math.max(0, (y - p[i][0]) / (p[i + 1][0] - p[i][0]))), a = p[i][1] + (p[i + 1][1] - p[i][1]) * t, b = p[i][2] + (p[i + 1][2] - p[i][2]) * t;
+    const va = k === 1 ? a - FX - off[1][y] : FX + off[3][y] - a, vb = k === 1 ? b - FX - off[1][y] : FX + off[3][y] - b;
+    armV[s][y] = (va + vb) / 2; armRV[s][y] = Math.abs(vb - va) / 2 - 4; }
+    /* the sleeve head is a dome sewn into the shoulder, not a cut tube: it thins to the shoulder point at the top */
+    let yt = 0; while (yt < H && isNaN(arm[s].u[yt])) yt++; const L = 120;
+    for (let y = yt; y < Math.min(H, yt + L); y++) { const t = (y - yt + 1) / L, e = Math.sqrt(1 - (1 - t) * (1 - t));
+      armRV[s][y] *= e; arm[s].r[y] *= 0.55 + 0.45 * e; } });
+  /* each photograph's own outline (in its own pixels) for carving what it sees as empty */
+  const lim = ext.map(E => { const L = new Float32Array(H), R = new Float32Array(H);
+    for (let y = 0; y < H; y++) { let a = 1e9, b = -1e9, any = false; for (let k = -12; k <= 12; k++) { const e = E[Math.min(H - 1, Math.max(0, y + k))]; if (e) { a = Math.min(a, e[0]); b = Math.max(b, e[1]); any = true; } } L[y] = any ? a : 0; R[y] = any ? b : W - 1; }
+    return { L, R }; });
+  let hemY = H - 1; for (let y = 900; y < H; y++) { const e = ext[0][y]; if (!e || e[1] - e[0] < 140) { hemY = y; break; } }
+  /* the stand's finial and metal cap are round and shiny: no fitted section holds their highlights still */
+  const finY = (() => { for (let y = 60; y < 320; y++) { const e = ext[0][y]; if (e && e[1] - e[0] > 50) return y + 34; } return 150; })();
+  const top = (() => { for (let y = 0; y < H; y++) if (ext[0][y]) return y; return 0; })();
+  const VH = Math.round((hemY - top) / 0.88), VY = Math.round(top - 0.06 * VH);
+  const ROWS = 14, sd = new Uint8Array(H * ROWS * 4);
+  const enc = (o, v) => { const qv = Math.min(65535, Math.max(0, Math.round((v + 2048) * 16))); sd[o] = qv >> 8; sd[o + 1] = qv & 255; };
+  const put = (row, y, a, b) => { const o = (row * H + y) * 4; enc(o, a); enc(o + 2, b); };
+  for (let y = 0; y < H; y++) {
+    put(0, y, qi[0][y], qi[1][y]); put(1, y, qi[2][y], qi[3][y]); put(2, y, qs[0][y], qs[1][y]); put(3, y, qs[2][y], qs[3][y]);
+    for (const s of [0, 1]) { const on = !isNaN(arm[s].u[y]) ? 1 : 0; put(4 + 2 * s, y, on ? arm[s].u[y] : 0, armV[s][y]); put(5 + 2 * s, y, on ? arm[s].r[y] : 0, on ? armRV[s][y] : 0); }
+    put(8, y, off[0][y], off[1][y]); put(9, y, off[2][y], off[3][y]);
+    for (let k = 0; k < 4; k++) put(10 + k, y, lim[k].L[y], lim[k].R[y]);
   }
-  const ib=gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
-  ['front','rightView','back','leftView'].forEach((name,k)=>{
-    gl.activeTexture(gl.TEXTURE0+k);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,photos[k]);
-    for(const param of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,param,gl.CLAMP_TO_EDGE);
-    for(const param of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,param,gl.LINEAR);
-    gl.uniform1i(gl.getUniformLocation(program,name),k);
-  });
-  const rotation=gl.getUniformLocation(program,'rot');gl.enable(gl.DEPTH_TEST);
-  canvas.dataset.renderer='tailoring-mesh';
-  return f=>{
-    const r=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);
-    const w=Math.max(1,Math.round(r.width*d)),h=Math.max(1,Math.round(r.height*d));
-    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
-    gl.viewport(0,0,w,h);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-    const rad=f*Math.PI/2;gl.uniform2f(rotation,Math.cos(rad),Math.sin(rad));
-    gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_SHORT,0);
+  const vs = 'attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}';
+  const fs = `precision highp float;varying vec2 uv;uniform sampler2D t0,t1,t2,t3,dt;uniform float ang;
+  const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX}.0,HEM=${hemY}.0,VH=${VH}.0,VW=${VH * 0.6},VY=${VY}.0,FIN=${finY}.0;
+  float dec(vec2 v){return (v.x*255.*256.+v.y*255.)/16.-2048.;}
+  vec2 row(float r,float y){vec4 v=texture2D(dt,vec2((clamp(y,0.,H-1.)+.5)/H,(r+.5)/${ROWS}.0));return vec2(dec(v.rg),dec(v.ba));}
+  vec4 view(float k,vec2 q){if(k<.5)return texture2D(t0,q);if(k<1.5)return texture2D(t1,q);if(k<2.5)return texture2D(t2,q);return texture2D(t3,q);}
+  vec4 radii(float y,float L){vec2 a=row(L,y),b=row(L+1.,y);return max(vec4(a,b),vec4(2.));}
+  /* nearest crossing t>e of the ray O+tD with the body section (quadrant ellipse); returns -1 when none */
+  float bodyRay(vec2 O,vec2 D,vec4 r,float e,float far,out vec2 Pn){float best=far>0.?-1e9:1e9;bool hit=false;Pn=vec2(0.);
+   for(int q=0;q<4;q++){float rU=(q==0||q==3)?r.x:r.y,rV=(q<2)?r.z:r.w;
+    float a=D.x*D.x/(rU*rU)+D.y*D.y/(rV*rV),b=2.*(O.x*D.x/(rU*rU)+O.y*D.y/(rV*rV)),c=O.x*O.x/(rU*rU)+O.y*O.y/(rV*rV)-1.;
+    float di=b*b-4.*a*c;if(di<0.)continue;
+    for(int g=0;g<2;g++){float t=(-b+(g==0?1.:-1.)*sqrt(di))/(2.*a);vec2 P=O+t*D;
+     bool ok=(q==0&&P.x>=-.5&&P.y>=-.5)||(q==1&&P.x<=.5&&P.y>=-.5)||(q==2&&P.x<=.5&&P.y<=.5)||(q==3&&P.x>=-.5&&P.y<=.5);
+     if(!ok||t<=e)continue;
+     if(far>0.?t>best:t<best){best=t;hit=true;Pn=normalize(vec2(P.x/(rU*rU),P.y/(rV*rV)));}}}
+   return hit?best:-1.;}
+  /* sleeve section: an ellipse r wide (front photograph) and rr.y deep (side photograph) */
+  float circRay(vec2 O,vec2 D,vec2 C,vec2 rr,float e,float far){vec2 S=1./rr;vec2 m=(O-C)*S,Ds=D*S;float a=dot(Ds,Ds),b=dot(m,Ds),c=dot(m,m)-1.,di=b*b-a*c;if(di<0.)return -1.;
+   float s=sqrt(di),t1=(-b-s)/a,t2=(-b+s)/a;if(far>0.)return t2>e?t2:-1.;return t1>e?t1:(t2>e?t2:-1.);}
+  /* how far a sleeve stands in the way from P towards a photograph: 1 well behind it, 0 clear, soft at its edge */
+  float armShade(vec2 P,vec2 D,vec2 C,vec2 rr){vec2 m=(P-C)/rr,Ds=D/rr;float t=max(-dot(m,Ds)/dot(Ds,Ds),1.);vec2 q=m+t*Ds;return 1.-smoothstep(.7,1.2,dot(q,q));}
+  vec2 armN(vec2 P,vec2 C,vec2 rr){vec2 d=P-C;return normalize(d/(rr*rr));}
+  /* colour of a visible point: the one photograph that faces it and is not hidden from it */
+  vec4 shade(vec2 P,vec2 N,float part,float outer,float y,vec4 ri,vec2 aL,vec2 aLr,vec2 aR,vec2 aRr){
+   vec4 C[4];float R[4],V[4];float wm=1e-30,wk=0.,carve=1.,cov=0.;
+   for(int k=0;k<4;k++){
+    float tk=float(k)*PI*.5,ck=cos(tk),sk=sin(tk);vec2 dk=vec2(-sk,ck);
+    float vis=dot(N,dk);
+    float occ=0.,under=0.;
+    if(part!=1.&&aLr.y>.5)under=max(under,armShade(P,dk,aL,aLr));
+    if(part!=2.&&aRr.y>.5)under=max(under,armShade(P,dk,aR,aRr));
+    vec2 Nn;if(part>.5&&bodyRay(P,dk,ri,1.,-1.,Nn)>0.)occ=1.;
+    float d=ang-tk;d=d-2.*PI*floor((d+PI)/(2.*PI));
+    float cl=pow(max(cos(d),0.),6.)+2e-4*smoothstep(-1.,0.,cos(d));
+    vec2 o=row(8.+floor(float(k)*.5),y);float ok=mod(float(k),2.)<.5?o.x:o.y;
+    float px=FX+ok+P.x*ck+P.y*sk;vec2 lr=row(10.+float(k),y);
+    carve*=1.-step(part,.5)*smoothstep(2.,6.,max(lr.x-px,px-lr.y));   /* every photograph's outline bounds the body, whichever way it faces */
+    C[k]=view(float(k),vec2(px/W,y/H));C[k].a=smoothstep(.55,.95,C[k].a);C[k].rgb*=1.-.06*under;   /* the cut-out fringe is not cloth; under a sleeve the side is in shade */
+    float seen=(1.-occ)*(1.-under)*smoothstep(.1,.3,vis);
+    carve*=1.-(1.-C[k].a)*seen*smoothstep(.93,.995,cos(d));      /* near a photograph's own angle, what it shows empty is empty */
+    R[k]=(1.-occ)*(1.-.998*under)*cl*smoothstep(-.02,.12,vis)*pow(.1+max(vis,0.),2.)*(.02+.98*smoothstep(.15,.6,C[k].a));   /* between angles, prefer a photograph that shows cloth here */
+    V[k]=vis;wm=max(wm,R[k]);wk=max(wk,cl);cov+=(1.-occ)*cl*smoothstep(0.,.06,vis);}
+   if(wm<1e-12)return vec4(0.);
+   vec4 acc=vec4(0.);float ws=0.,ve=0.;
+   for(int k=0;k<4;k++){float w=pow(R[k]/wm,8.);acc+=vec4(C[k].rgb*C[k].a,C[k].a)*w;ws+=w;ve+=w*max(V[k],0.);}
+   float a=acc.a/max(ws,1e-6);
+   a=mix(smoothstep(.3,.7,a),a,smoothstep(.9,1.,wk));
+   a*=smoothstep(.02,.16,ve/max(ws,1e-6))*carve*smoothstep(.005,.04,cov/max(wk,1e-6));
+   return vec4(acc.rgb/max(acc.a,1e-6)*a,a);}
+  void main(){float y=VY+uv.y*VH,x=FX+(uv.x-.5)*VW;          /* the canvas shows the garment, not the whole photograph: finial to hem */
+   if(y<0.||y>HEM+4.){gl_FragColor=vec4(0.);return;}           /* the stand below the skirt is not part of the garment */
+   float c=cos(ang),s=sin(ang),xp=x-FX;
+   vec2 D=vec2(-s,c),O=xp*vec2(c,s)-2000.*D;                  /* viewer ray from far behind, travelling towards the viewer */
+   vec4 ri=radii(y,0.),ro=radii(y,2.);
+   vec2 aL=row(4.,y),aLr=row(5.,y),aR=row(6.,y),aRr=row(7.,y);
+   vec2 N1,N2;float tb=bodyRay(O,D,ri,0.,1.,N1),to=bodyRay(O,D,ro,0.,1.,N2);
+   float tA=aLr.y>.5?circRay(O,D,aL,aLr,0.,1.):-1.,tB=aRr.y>.5?circRay(O,D,aR,aRr,0.,1.):-1.;
+   float outer=0.;if(tb<0.&&to>0.){tb=to;N1=N2;outer=1.;}
+   /* every surface on the ray, nearest first: a sleeve's soft edge lets the body behind it show */
+   vec4 L0=tb>0.?shade(O+tb*D,N1,0.,outer,y,ri,aL,aLr,aR,aRr):vec4(0.);
+   vec4 L1=tA>0.?shade(O+tA*D,armN(O+tA*D,aL,aLr),1.,0.,y,ri,aL,aLr,aR,aRr):vec4(0.);
+   vec4 L2=tB>0.?shade(O+tB*D,armN(O+tB*D,aR,aRr),2.,0.,y,ri,aL,aLr,aR,aRr):vec4(0.);
+   float t0=tb>0.?tb:-1e9,t1=tA>0.?tA:-1e9,t2=tB>0.?tB:-1e9;
+   /* sort three layers by distance (larger t is nearer the viewer) */
+   vec4 a=L0,b=L1,cc=L2;float ta=t0,tb2=t1,tc=t2;
+   if(tb2>ta){vec4 q=a;a=b;b=q;float u=ta;ta=tb2;tb2=u;}
+   if(tc>ta){vec4 q=a;a=cc;cc=q;float u=ta;ta=tc;tc=u;}
+   if(tc>tb2){vec4 q=b;b=cc;cc=q;float u=tb2;tb2=tc;tc=u;}
+   vec4 col=a;col+=b*(1.-col.a);col+=cc*(1.-col.a);
+   /* there the photographs simply turn into each other */
+   if(y<FIN+8.){float g=mod(ang/(PI*.5),4.),k0=floor(g),k1=mod(k0+1.,4.),f=smoothstep(.15,.85,g-k0);
+    vec4 A=view(k0,vec2(x/W,y/H)),B=view(k1,vec2(x/W,y/H));A.rgb*=A.a;B.rgb*=B.a;vec4 fl=mix(A,B,f);
+    col=mix(fl,col,smoothstep(FIN-8.,FIN+8.,y));}
+   gl_FragColor=col;}`;
+  const sh = (ty, src) => { const o = gl.createShader(ty); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
+  const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr);
+  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+  gl.useProgram(pr);
+  const qb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, qb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const lp = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
+  const tex = (unit, src, w, h, data) => { gl.activeTexture(gl.TEXTURE0 + unit); const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+    for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, data ? gl.NEAREST : gl.LINEAR);
+    if (data) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); else { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); } };
+  photos.forEach((im, k) => { tex(k, im); gl.uniform1i(gl.getUniformLocation(pr, 't' + k), k); });
+  tex(4, null, H, ROWS, sd); gl.uniform1i(gl.getUniformLocation(pr, 'dt'), 4);
+  const uAng = gl.getUniformLocation(pr, 'ang');
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  canvas.dataset.renderer = 'suit-body';
+  return f => {
+    const r = canvas.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(r.width * d)), h = Math.max(1, Math.round(r.height * d));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform1f(uAng, f * Math.PI / 2); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
 }
 
@@ -1502,7 +1578,7 @@ function startTurn(el, angles) {
       if (li.every(Boolean) && lower.strands && gOk) { try { gl = turnGL3(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
       if (!gl && li.every(Boolean)) { try { gl = turnGL2(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
     }
-    if (studio) { try { gl = tailoringMesh(canvas, imgs); } catch (err) { console.warn(err); } }
+    if (studio) { try { gl = suitGL(canvas, imgs); } catch (err) { console.warn(err); } }
     if (!gl) { try { gl = turnGL(canvas, imgs, bases, el.hasAttribute('data-nostand')); } catch (e) { gl = null; } }
     if (gl) { el.classList.add('gl-on'); draw(); }
   });
@@ -1573,7 +1649,7 @@ const tailoringAngles = [
 ];
 const tailoringPhotoOrder = [0,3,2,1];
 function tailoringSection() {
-  const frames = tailoringAngles.map((angle,i) => `<img src="media/tailoring-view-${tailoringPhotoOrder[i]}.webp" alt="${esc(t(angle))}" style="opacity:${i === 0 ? 1 : 0}">`).join('');
+  const frames = tailoringAngles.map((angle,i) => `<img src="media/tailoring-turn-${tailoringPhotoOrder[i]}.webp" alt="${esc(t(angle))}" style="opacity:${i === 0 ? 1 : 0}">`).join('');
   return `<section class="blk tailoring"><div class="blk-head"><h2>${t(viewText.title)}</h2><p>${t(viewText.hint)}</p></div>
     <div class="tailoring-panel"><div class="turn tailoring-turn"><div class="stage">${frames}</div><canvas class="gl" aria-hidden="true"></canvas><div class="angle"><b></b></div></div></div>
     <div class="turn-controls"><button type="button" data-step="-1" aria-label="${t(viewText.previous)}">‹</button><button type="button" data-photo>${t(viewText.photo)}</button><button type="button" data-step="1" aria-label="${t(viewText.next)}">›</button></div></section>`;
