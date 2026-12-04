@@ -353,20 +353,39 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
   if (all.some(im => !im || im.naturalWidth !== W || im.naturalHeight !== H)) return null;
   const spans = imgs.concat(low).map(turnSpans); if (spans.some(s => !s)) return null;
   const STEP = Math.PI / 2, FX = 549.5, ROWS = n + m + 4, TR = n + m;
-  /* neckline: for every column of each garment photograph, the height where the fabric starts.
-     While turning, the two photographs are bent so their necklines meet at an interpolated height. */
+  // Trace the fabric edge below the dress form's cap. Close narrow peaks in the
+  // trace so raised wax and shoulder folds cannot pull the adjacent neckline up.
   const tops = garm.map(im => {
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0);
-    const d = cx.getImageData(0, 0, W, Math.round(H * .5)).data, hh = Math.round(H * .5), t = new Float32Array(W).fill(NaN);
-    for (let x = 0; x < W; x++) { let run = 0; for (let y = 0; y < hh; y++) { if (d[(y * W + x) * 4 + 3] > 128) { if (++run >= 6) { t[x] = y - 5; break; } } else run = 0; } }
-    const ok = []; for (let x = 0; x < W; x++) if (!isNaN(t[x])) ok.push(x);
-    if (!ok.length) return t.fill(H * .25);
-    for (let x = 0; x < W; x++) if (isNaN(t[x])) { let b = ok[0]; for (const q of ok) if (Math.abs(q - x) < Math.abs(b - x)) b = q; t[x] = t[b]; }
-    const o = new Float32Array(W), buf = [];
-    for (let x = 0; x < W; x++) { buf.length = 0; for (let k = Math.max(0, x - 7); k <= Math.min(W - 1, x + 7); k++) buf.push(t[k]); buf.sort((p, q) => p - q); o[x] = buf[buf.length >> 1]; }
-    const g = new Float32Array(W); for (let x = 0; x < W; x++) { let a = 0, w = 0; for (let k = -12; k <= 12; k++) { const q = Math.min(W - 1, Math.max(0, x + k)), e = Math.exp(-k * k / 50); a += o[q] * e; w += e; } g[x] = a / w; }
-    return g;
+    const top = Math.round(H * .11), height = Math.round(H * .39);
+    const data = cx.getImageData(0, top, W, height).data;
+    const edge = new Float32Array(W);
+    for (let x = 0; x < W; x++) {
+      let run = 0;
+      for (let y = 0; y < height; y++) {
+        run = data[(y * W + x) * 4 + 3] > 128 ? run + 1 : 0;
+        if (run === 8) { edge[x] = top + y - 7; break; }
+      }
+    }
+    const filter = (values, radius, reduce) => values.map((value, x) => {
+      if (!edge[x]) return 0;
+      for (let i = Math.max(0, x - radius); i <= Math.min(W - 1, x + radius); i++) {
+        if (values[i]) value = reduce(value, values[i]);
+      }
+      return value;
+    });
+    const neckline = filter(filter(edge, 24, Math.max), 24, Math.min);
+    return neckline.map((value, x) => {
+      if (!value) return 0;
+      let sum = 0, weight = 0;
+      for (let i = Math.max(0, x - 10); i <= Math.min(W - 1, x + 10); i++) {
+        if (!neckline[i]) continue;
+        const w = 11 - Math.abs(i - x);
+        sum += neckline[i] * w; weight += w;
+      }
+      return sum / weight;
+    });
   });
   /* ---- garment shell: per-row ellipse (centre cu,cv; half-axes A,B) covering all four outlines ---- */
   const hu0 = new Float32Array(H), hu1 = new Float32Array(H), hv0 = new Float32Array(H), hv1 = new Float32Array(H);
@@ -473,29 +492,46 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    vec4 A=texture2D(X,vec2(xA/W,y/H)),B=texture2D(Y,vec2(xB/W,y/H));
    float den=wA*A.a+wB*B.a;
    return vec4((wA*A.rgb*A.a+wB*B.rgb*B.a)/max(den,1e-6),den/max(wA+wB,1e-6));}
-  float topAt(float k,float x){vec4 v=texture2D(sp,vec2((clamp(x,0.,W-1.)+.5)/H,(TR+k+.5)/${ROWS}.0));return dec(v.rg);}
+  float topAt(float k,float x){
+   x=clamp(x-.5,0.,W-1.);
+   float row=(TR+k+.5)/${ROWS}.0;
+   float a=dec(texture2D(sp,vec2((floor(x)+.5)/H,row)).rg);
+   float b=dec(texture2D(sp,vec2((min(floor(x)+1.,W-1.)+.5)/H,row)).rg);
+   return min(a,b)>0.?mix(a,b,fract(x)):0.;
+  }
   vec4 view(float k,vec2 q){if(k<.5)return texture2D(g0,q);if(k<1.5)return texture2D(g1,q);if(k<2.5)return texture2D(g2,q);return texture2D(g3,q);}
-  /* upper body: the two nearest photographs, each wrapped round its own outline (keeps bust, back and seams photographic) */
-  vec4 pairV(float rX,float rY,float x,float y,float co,float ro,float stp,float tt){
+  /* Project the two visible photos, registering only nearby edges on the bodice.
+     Folds outside that overlap stay on the side where they were photographed. */
+  vec4 pairV(float rX,float rY,float x,float y,float co,float ro,float tt){
    vec2 a=span(rX,y),b=span(rY,y);
    float cA=(a.x+a.y)*.5,ra=max((a.y-a.x)*.5,1.),cB=(b.x+b.y)*.5,rb=max((b.y-b.x)*.5,1.);
-   float s=(x-co)/ro,sc=clamp(s,-1.,1.),res=(s-sc)*ro;bool o=abs(res)>.001;
-   float th=asin(sc)-tt*stp,uA=th,uB=th+stp;
-   float xA=o?cA+ra*sign(res)+res*ra/ro:cA+ra*sin(clamp(uA,-PI*.5,PI*.5));
-   float xB=o?cB+rb*sign(res)+res*rb/ro:cB+rb*sin(clamp(uB,-PI*.5,PI*.5));
-   float wA=(o?.3:(abs(uA)<=PI*.5+.001?cos(uA)*cos(uA)+1e-4:0.))*(1.-tt);
-   float wB=(o?.3:(abs(uB)<=PI*.5+.001?cos(uB)*cos(uB)+1e-4:0.))*tt;
-   float kA=wA/max(wA+wB,1e-6),kB=1.-kA;
-   float ks=smoothstep(.4,.6,kA);
-   float tA=topAt(rX,xA),tB=topAt(rY,xB),tI=mix(tB,tA,smoothstep(.1,.9,kA));
-   float fall=1.-smoothstep(tI+20.,tI+200.,y);
-   vec4 A=view(rX,vec2(xA/W,(y+(tA-tI)*fall)/H)),B=view(rY,vec2(xB/W,(y+(tB-tI)*fall)/H));
-   /* fabric both photographs show is blended; a piece only one photograph shows (a drape or wax standing off the body)
-      belongs to that side, so it is shown only while that photograph faces the viewer and never floats over the form */
-   float both=A.a*B.a,onlyA=A.a*(1.-B.a)*smoothstep(.72,.95,kA),onlyB=B.a*(1.-A.a)*smoothstep(.72,.95,kB);
-   vec3 c=both*mix(B.rgb,A.rgb,ks)+onlyA*A.rgb+onlyB*B.rgb;
+   float s=(x-co)/ro,sc=clamp(s,-1.,1.),res=(s-sc)*ro;
+   float uA=asin(sc)-tt*PI*.5,uB=uA+PI*.5;
+   float xA=cA+ra*(sin(clamp(uA,-PI*.5,PI*.5))+res/ro);
+   float xB=cB+rb*(sin(clamp(uB,-PI*.5,PI*.5))+res/ro);
+   float faceA=max(cos(uA),0.),faceB=max(cos(uB),0.);
+   float wA=(faceA*faceA+1e-5)*(1.-tt),wB=(faceB*faceB+1e-5)*tt;
+   float kA=wA/(wA+wB),kB=1.-kA;
+
+   float tA=topAt(rX,xA),tB=topAt(rY,xB),delta=tA-tB;
+   // The back and left photos see the same bodice edge at different heights.
+   float backLeft=step(1.5,rX)*(1.-step(2.5,rX));
+   float aligned=step(1.,min(tA,tB))*(1.-smoothstep(mix(22.,85.,backLeft),mix(64.,130.,backLeft),abs(delta)));
+   float tI=mix(tB,tA,kA);
+   float fall=aligned*smoothstep(tI-mix(45.,105.,backLeft),tI-12.,y)
+     *(1.-smoothstep(tI+18.,tI+mix(100.,140.,backLeft),y));
+   vec4 A=view(rX,vec2(xA/W,(y+delta*kB*fall)/H));
+   vec4 B=view(rY,vec2(xB/W,(y-delta*kA*fall)/H));
+
+   float visibleA=smoothstep(0.,.19,faceA),visibleB=smoothstep(0.,.19,faceB);
+   float covA=A.a*max(visibleA,1.-smoothstep(0.,.055,tt));
+   float covB=B.a*max(visibleB,smoothstep(.945,1.,tt));
+   float both=covA*covB;
+   float onlyA=covA*(1.-covB)*smoothstep(.53,.90,kA);
+   float onlyB=covB*(1.-covA)*smoothstep(.53,.90,kB);
    float al=both+onlyA+onlyB;
-   float edge=1.-smoothstep(1.,1.05,abs(s));                 /* nothing floats outside the outline */
+   vec3 c=both*mix(B.rgb,A.rgb,smoothstep(.26,.74,kA))+onlyA*A.rgb+onlyB*B.rgb;
+   float edge=1.-smoothstep(1.,1.035,abs(s));
    return vec4(c/max(al,1e-6),edge*al);}
   void main(){float y=uv.y*H,x=uv.x*W;
    /* garment layer: the two nearest photographs, each mapped round its own outline (keeps folds registered best) */
@@ -505,13 +541,22 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    /* bodice and upper skirt from the photographs; the shell model takes over below the hips, where it keeps the hem registered */
    float wS=smoothstep(UPA,UPB,y),clip=smoothstep(UPB,UPB+70.,y);
    vec4 up=vec4(0.),p=vec4(0.);
-   if(clip<1.){p=pairV(rA,rB,x,y,co,ro,PI*.5,t);p.a=smoothstep(.15,.7,p.a);}   /* crisp outline: no hazy halo where two outlines disagree */
+   if(clip<1.){p=pairV(rA,rB,x,y,co,ro,t);p.a=smoothstep(.12,.82,p.a);}   /* crisp outline: no hazy halo where two outlines disagree */
    if(wS<1.){up=p*(1.-wS);up.rgb=p.rgb;}
    if(wS>0.){vec4 g=garment(x,y,1.);
     g.a*=mix(min(1.,p.a*1.6),1.,clip);                        /* through the waist the shell stays inside the photographed outline */
     float aa=up.a+g.a*wS;up.rgb=(up.rgb*up.a+g.rgb*g.a*wS)/max(aa,1e-6);up.a=aa;}
    vec4 col=vec4(up.rgb*up.a,up.a);
-   vec4 fm=dressForm(x,y);col+=fm*(1.-col.a);
+   vec4 fm=dressForm(x,y);
+   // The fabric casts a narrow contact shadow onto the exposed form at the neckline.
+   if(fm.a>0. && col.a<.98 && y>205. && y<UPA){
+    float sy=y+4.;
+    vec2 contact=mix(span(rA,sy),span(rB,sy),e);
+    float cc=(contact.x+contact.y)*.5,cr=max((contact.y-contact.x)*.5,1.);
+    float fabric=pairV(rA,rB,x,sy,cc,cr,t).a;
+    fm.rgb*=1.-.10*smoothstep(.12,.83,fabric)*(1.-smoothstep(UPA-28.,UPA,y));
+   }
+   col+=fm*(1.-col.a);
    float kL=smoothstep(hem-150.,hem-110.,y);                  /* lace starts tucked up behind the skirt, so no gap can open */
    if(kL>0.){
     float d=clamp((y-hem)/460.,0.,1.3),p=pow(d,1.45);
