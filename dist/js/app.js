@@ -470,9 +470,15 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    float wA=(o?.3:(abs(uA)<=PI*.5+.001?cos(uA)*cos(uA)+1e-4:0.))*(1.-tt);
    float wB=(o?.3:(abs(uB)<=PI*.5+.001?cos(uB)*cos(uB)+1e-4:0.))*tt;
    vec4 A=view(rX,vec2(xA/W,y/H)),B=view(rY,vec2(xB/W,y/H));
-   float den=wA*A.a+wB*B.a;
+   float kA=wA/max(wA+wB,1e-6),kB=1.-kA;
+   /* fabric both photographs show is blended; a piece only one photograph shows (a drape or wax standing off the body)
+      belongs to that side, so it is shown only while that photograph faces the viewer and never floats over the form */
+   float both=A.a*B.a,onlyA=A.a*(1.-B.a)*smoothstep(.62,.9,kA),onlyB=B.a*(1.-A.a)*smoothstep(.62,.9,kB);
+   float ks=smoothstep(.4,.6,kA);
+   vec3 c=both*mix(B.rgb,A.rgb,ks)+onlyA*A.rgb+onlyB*B.rgb;
+   float al=both+onlyA+onlyB;
    float edge=1.-smoothstep(1.,1.05,abs(s));                 /* nothing floats outside the outline */
-   return vec4((wA*A.rgb*A.a+wB*B.rgb*B.a)/max(den,1e-6),edge*den/max(wA+wB,1e-6));}
+   return vec4(c/max(al,1e-6),edge*al);}
   void main(){float y=uv.y*H,x=uv.x*W;
    /* garment layer: the two nearest photographs, each mapped round its own outline (keeps folds registered best) */
    vec2 sa=span(rA,y),sb=span(rB,y);float e=.5-.5*cos(PI*t);
@@ -481,7 +487,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    /* bodice and upper skirt from the photographs; the shell model takes over below the hips, where it keeps the hem registered */
    float wS=smoothstep(UPA,UPB,y),clip=smoothstep(UPB,UPB+70.,y);
    vec4 up=vec4(0.),p=vec4(0.);
-   if(clip<1.){p=pairV(rA,rB,x,y,co,ro,PI*.5,t);p.a=smoothstep(.12,.78,p.a);}   /* crisp outline: no hazy halo where two outlines disagree */
+   if(clip<1.){p=pairV(rA,rB,x,y,co,ro,PI*.5,t);p.a=smoothstep(.15,.7,p.a);}   /* crisp outline: no hazy halo where two outlines disagree */
    if(wS<1.){up=p*(1.-wS);up.rgb=p.rgb;}
    if(wS>0.){vec4 g=garment(x,y,1.);
     g.a*=mix(min(1.,p.a*1.6),1.,clip);                        /* through the waist the shell stays inside the photographed outline */
