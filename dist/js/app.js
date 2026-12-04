@@ -348,8 +348,8 @@ function dressBodiceMasks(frames, garment) {
   const paths = [
     null,
     `M 112 404 L 112 321 C 116 305 121 295 123 272
-    C 124 233 130 182 144 146 C 155 119 171 100 195 91
-    C 218 80 241 85 260 92 L 289 94 C 325 81 348 87 373 113
+    C 126 233 132 184 146 148 C 158 121 174 102 197 94
+    C 219 85 241 88 260 94 L 289 94 C 325 81 348 87 373 113
     L 464 271 L 490 404 Z
     M 149 283 C 141 262 141 229 144 201 C 148 173 159 148 175 129
     C 191 112 207 102 225 102 Q 241 102 250 114
@@ -362,7 +362,7 @@ function dressBodiceMasks(frames, garment) {
     Q 231 206 240 206 L 248 198 Q 258 195 267 204 L 278 207
     L 287 205 Q 294 197 303 203 L 311 196 L 321 200 L 330 191
     L 337 193 L 346 180 L 356 183 L 365 174 L 373 177
-    Q 378 153 385 135 Q 389 119 398 108 Q 406 101 420 105
+    C 377 158 382 145 387 133 Q 393 118 400 110 Q 408 104 420 107
     L 477 117 L 540 270 L 540 404 Z`,
     `M 103 404 L 107 324 Q 127 276 151 258 L 167 240
     Q 173 227 170 218 Q 165 191 169 165 Q 170 151 179 146
@@ -615,6 +615,36 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
     fm.rgb*=1.-.06*smoothstep(.12,.83,fabric)*(1.-smoothstep(UPA-28.,UPA,y));
    }
    col+=fm*(1.-col.a);
+   // The inner face of the drape sits behind both the foreground lace and the
+   // form. Borrow texture from the photographed back fold only where the
+   // projected outer drape confirms a material edge to the right.
+   float liningPhase=0.;
+   if(rA==1.)liningPhase=smoothstep(.32,.54,t);
+   if(rA==2.)liningPhase=1.-smoothstep(.025,.11,t);
+   float liningEdge=Ro+.021*ro;
+   if(liningPhase>0. && x>FX+75. && x<liningEdge && y>230. && y<440. && col.a<.995){
+    float extent=min(78.,liningEdge-x),rim=0.;
+    for(int j=1;j<=6;j++){
+     float f=float(j)/7.;
+     float xr=x+extent*f;
+     rim=max(rim,pairV(rA,rB,xr,y,co,ro,t).a);
+    }
+    // Follow the fold through the narrowest part of the opening, where the
+    // visible rim can be less than one source texel wide at the current row.
+    float lowerY=y+10.;
+    vec2 lower=mix(span(rA,lowerY),span(rB,lowerY),e);
+    float lowerCenter=(lower.x+lower.y)*.5,lowerRadius=max((lower.y-lower.x)*.5,1.);
+    float lowerAlpha=pairV(rA,rB,x+min(12.,extent*.5),lowerY,lowerCenter,lowerRadius,t).a;
+    rim=max(rim,lowerAlpha*smoothstep(1.,8.,Ro-x));
+    float height=smoothstep(231.,263.,y)*(1.-smoothstep(408.,440.,y));
+    float inset=clamp((Ro-x)/64.,0.,1.);
+    vec4 lace=texture2D(g2,vec2((730.-24.*inset)/W,(335.+(y-230.)*.46)/H));
+    float nearBack=rA==1.?smoothstep(.84,.91,t):1.;
+    float closedFold=nearBack*smoothstep(2.,7.,liningEdge-x)
+      *smoothstep(267.,285.,y)*(1.-smoothstep(390.,420.,y));
+    float backing=liningPhase*height*max(smoothstep(.08,.53,rim),closedFold)*lace.a;
+    col+=vec4(lace.rgb*.92*backing,backing)*(1.-col.a);
+   }
    float kL=smoothstep(hem-150.,hem-110.,y);                  /* lace starts tucked up behind the skirt, so no gap can open */
    if(kL>0.){
     float d=clamp((y-hem)/460.,0.,1.3),p=pow(d,1.45);
