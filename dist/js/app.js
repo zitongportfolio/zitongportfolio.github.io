@@ -718,6 +718,178 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
   const sh = (ty, src) => { const o = gl.createShader(ty); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
   const prog = (a, b) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, a)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, b)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p; };
   const pr = prog(vs, fs), ps = prog(svs, sfs);
+  // Tessellate the shoulder strap and the hanging folds in object space.
+  // Each strip uses a curved cross-section and is lit from its mesh normals.
+  const clothVertices = [];
+  function addCloth(sample, rows, columns) {
+    const grid = Array.from({ length: rows + 1 }, (_, j) =>
+      Array.from({ length: columns + 1 }, (_, i) => sample(j / rows, i / columns)));
+    const vertices = grid.map((row, j) => row.map((vertex, i) => {
+      const left = row[Math.max(0, i - 1)], right = row[Math.min(columns, i + 1)];
+      const before = grid[Math.max(0, j - 1)][i], after = grid[Math.min(rows, j + 1)][i];
+      const [ux, uy, uz] = right.slice(0, 3).map((v, axis) => v - left[axis]);
+      const [vx, vy, vz] = after.slice(0, 3).map((v, axis) => v - before[axis]);
+      const normal = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+      const length = Math.hypot(...normal) || 1;
+      return vertex.concat(normal.map(n => n / length));
+    }));
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < columns; i++) {
+        const a = vertices[j][i], b = vertices[j][i + 1];
+        const c = vertices[j + 1][i], d = vertices[j + 1][i + 1];
+        clothVertices.push(...a, ...c, ...b, ...b, ...c, ...d);
+      }
+    }
+  }
+  const ease = t => t * t * (3 - 2 * t);
+  const shoulder = [
+    [-137, 422, 125], [-145, 374, 121], [-149, 322, 108], [-151, 275, 66],
+    [-149, 242, 41], [-151, 232, 5], [-154, 240, -36], [-155, 272, -63],
+    [-153, 316, -81], [-148, 371, -94], [-141, 424, -108]
+  ];
+  function shoulderCloth(t, s, returnFace) {
+    const at = t * (shoulder.length - 1), i = Math.min(shoulder.length - 2, Math.floor(at));
+    const f = at - i, w = s * 2 - 1;
+    const [u, y, v] = shoulder[i].map((b, k) => {
+      const a = shoulder[Math.max(0, i - 1)][k], c = shoulder[i + 1][k];
+      const d = shoulder[Math.min(shoulder.length - 1, i + 2)][k];
+      return b + .5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+    });
+    const crown = Math.sin(Math.PI * t);
+    const curve = Math.sin(Math.PI * s);
+    const x = u + w * (11 + 4 * crown) - 3 * curve;
+    const height = y - curve * (2 + 4 * crown) + w * 3 * crown;
+    const photoY = 265 + Math.abs(t - .5) * 176 + 9 * w;
+    // The wax-loaded front attachment bends away from the chest. Its crest
+    // remains at the silhouette when the strap is on the far shoulder.
+    const rise = Math.exp(-Math.pow((t - .20) / .12, 2));
+    const frontFold = rise * (.35 + .65 * curve);
+    if (returnFace) {
+      return [u + 48 * rise * s, y + 5 * (1 - s), v + rise * (72 * s - 33),
+        s, photoY, 0, -1, ease(Math.min(1, t * 17, (.52 - t) * 9))];
+    }
+    return [x + 48 * frontFold, height, v + w * 4 + 39 * frontFold, s, photoY,
+      ease(Math.max(0, Math.min(1, (t - .36) / .28))), 0, Math.min(1, t * 12, (1 - t) * 12)];
+  }
+  addCloth((t, s) => shoulderCloth(t, s, false), 52, 10);
+  // The tucked return connects the lifted lip to its shoulder attachment.
+  addCloth((t, s) => shoulderCloth(t * .52, s, true), 24, 8);
+
+
+  const pleats = [
+    { angle: 2.28, turn: -.42, start: 358, end: 670, width: .22, depth: 24 },
+    { angle: 4.16, turn: -.36, start: 398, end: 761, width: .19, depth: 27 },
+    { angle: .44, turn: .83, start: 484, end: 906, width: .31, depth: 29 },
+    { angle: 3.17, turn: .68, start: 493, end: 875, width: .32, depth: 25 }
+  ];
+  for (const pleat of pleats) {
+    addCloth((t, s) => {
+      const y = pleat.start + (pleat.end - pleat.start) * t;
+      const h = hull(y), w = s * 2 - 1;
+      const angle = pleat.angle + pleat.turn * ease(t) + w * pleat.width * (.62 + .38 * t);
+      const edge = Math.sin(Math.PI * s), envelope = Math.sin(Math.PI * t);
+      const lift = -5 + pleat.depth * envelope * edge * edge * (.68 + .32 * Math.sin(2.8 * Math.PI * s));
+      return [h.cu + (h.A + lift) * Math.cos(angle), y, h.cv + (h.B + lift) * Math.sin(angle),
+        s, y, 0, 1, .76 * edge * ease(Math.min(1, t * 8, (1 - t) * 7))];
+    }, 34, 10);
+  }
+  const clothVS = `
+   attribute vec3 world;
+   attribute vec4 material;
+   attribute float coverage;
+   attribute vec3 normal;
+   uniform float ang;
+   varying vec3 point,normalView;
+   varying vec4 mat;
+   varying float cov;
+   void main(){
+    float c=cos(ang),s=sin(ang);
+    point=vec3(world.x*c+world.z*s,world.y,-world.x*s+world.z*c);
+    normalView=vec3(normal.x*c+normal.z*s,normal.y,-normal.x*s+normal.z*c);
+    mat=material;cov=coverage;
+    gl_Position=vec4(2.*(point.x+${FX})/${W}.0-1.,1.-2.*point.y/${H}.0,-point.z/900.,1.);
+   }`;
+  const clothFS = `precision highp float;
+   uniform sampler2D g0,g1,g2,g3,hl,sp;
+   uniform float ang,rA,rB,t;
+   varying vec3 point,normalView;
+   varying vec4 mat;
+   varying float cov;
+   const float W=${W}.0,H=${H}.0,PI=3.14159265,FX=${FX};
+   ${formProfile()}
+   float dec(vec2 v){return (v.x*65280.+v.y*255.)/16.;}
+   vec2 photoSpan(float row){
+    vec4 a=texture2D(sp,vec2((point.y+.5)/H,(row+.5)/${ROWS}.0));
+    return vec2(dec(a.rg),dec(a.ba));
+   }
+   float frontDepth(vec2 center,vec2 radius,float c,float s){
+    vec2 across=vec2(c,s),toward=vec2(-s,c);
+    vec2 x=(point.x-dot(center,across))*across;
+    vec2 inverse=1./(radius*radius);
+    float a=dot(toward*toward,inverse),b=dot(x*toward,inverse);
+    float q=b*b-a*(dot(x*x,inverse)-1.);
+    return q<0.?-10000.:dot(center,toward)+(-b+sqrt(q))/a;
+   }
+   void main(){
+    if(cov<.01)discard;
+    float c=cos(ang),s=sin(ang);
+    vec3 p=prof(point.y);
+    float form=frontDepth(vec2(0.,(p.y-p.z)*.5),vec2(p.x,(p.y+p.z)*.5),c,s);
+    if(point.y<540. && point.z<form+1.)discard;
+    vec4 textile;
+    if(mat.w<.5){
+     vec4 a=texture2D(g0,vec2((409.+38.*mat.x)/W,mat.y/H));
+     vec4 b=texture2D(g2,vec2((696.+27.*mat.x)/W,mat.y/H));
+     vec4 base=texture2D(g2,vec2((704.+20.*mat.x)/W,(336.+.22*(mat.y-263.))/H));
+     textile=mix(mix(base,a,smoothstep(.25,.85,a.a)),mix(base,b,smoothstep(.25,.85,b.a)),mat.z);
+    }else{
+     vec2 span=mix(photoSpan(rA),photoSpan(rB),.5-.5*cos(PI*t));
+     if(point.x+FX<span.x+3. || point.x+FX>span.y-3.)discard;
+     vec4 a=texture2D(hl,vec2((point.y+.5)/H,.25)),b=texture2D(hl,vec2((point.y+.5)/H,.75));
+     vec2 center=vec2(dec(a.rg)-2048.,dec(b.rg)-2048.),radius=max(vec2(dec(a.ba),dec(b.ba)),vec2(2.));
+     if(point.z<frontDepth(center,radius,c,s)+.7)discard;
+     vec2 world=vec2(point.x*c-point.z*s,point.x*s+point.z*c)-center;
+     float u=clamp(world.x/radius.x,-1.,1.),v=clamp(world.y/radius.y,-1.,1.);
+     vec4 f=texture2D(g0,vec2((FX+center.x+radius.x*u*.84)/W,mat.y/H));
+     vec4 l=texture2D(g1,vec2((FX+center.y+radius.y*v*.84)/W,mat.y/H));
+     vec4 bck=texture2D(g2,vec2((FX-center.x-radius.x*u*.84)/W,mat.y/H));
+     vec4 r=texture2D(g3,vec2((FX-center.y-radius.y*v*.84)/W,mat.y/H));
+     vec4 w=max(vec4(v,-u,-v,u),0.);
+     textile=(f*w.x+l*w.y+bck*w.z+r*w.w)/max(.001,dot(w,vec4(1.)));
+    }
+    vec3 n=normalize(normalView);
+    n*=sign(n.z);
+    float light=.76+.34*max(dot(n,normalize(vec3(-.48,-.55,.69))),0.);
+    float opacity=cov*mix(1.,smoothstep(.1,.65,textile.a),step(.5,mat.w));
+    float underside=mix(.87,1.,step(-.5,mat.w));
+    gl_FragColor=vec4(textile.rgb*light*underside*opacity,opacity);
+   }`;
+  const clothPr = prog(clothVS, clothFS);
+  const clothBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, clothBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(clothVertices), gl.STATIC_DRAW);
+  const clothUniform = name => gl.getUniformLocation(clothPr, name);
+  const clothAngle = ['ang', 'rA', 'rB', 't'].map(clothUniform);
+  const clothAttributes = [['world', 3, 0], ['material', 4, 12], ['coverage', 1, 28], ['normal', 3, 32]]
+    .map(([name, count, offset]) => [gl.getAttribLocation(clothPr, name), count, offset]);
+  gl.useProgram(clothPr);
+  for (const [name, unit] of [['g0', 0], ['g1', 1], ['g2', 2], ['g3', 3], ['hl', 6], ['sp', 7]]) {
+    gl.uniform1i(clothUniform(name), unit);
+  }
+  function drawCloth(angle, first, next, fraction) {
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.useProgram(clothPr);
+    [angle, first, next, fraction].forEach((value, i) => gl.uniform1f(clothAngle[i], value));
+    gl.bindBuffer(gl.ARRAY_BUFFER, clothBuffer);
+    for (const [location, count, offset] of clothAttributes) {
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, count, gl.FLOAT, false, 44, offset);
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, clothVertices.length / 11);
+    for (const [location] of clothAttributes) gl.disableVertexAttribArray(location);
+    gl.disable(gl.DEPTH_TEST);
+  }
   const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   const sbuf = gl.createBuffer();
   const tex = (src, w, h, data) => { const tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
@@ -895,6 +1067,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
     u('lag1', ph.lag1 || 0); u('lag2', ph.lag2 || 0); u('flare', ph.flare || 0); u('tm', tnow);
     gl.bindBuffer(gl.ARRAY_BUFFER, quad); const lp = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    drawCloth(angw, i0, i1, fr);
   };
   draw.physics = true; canvas.dataset.renderer = 'layers3d';
   return draw;
