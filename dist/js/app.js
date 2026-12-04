@@ -1454,16 +1454,6 @@ function startTurn(el, angles) {
   const phys = { lag1: 0, lag2: 0, flare: 0, time: 0 }, pv = { lag1: 0, lag2: 0, flare: 0 }; // quarter-turns per second (≈17 s for a full turn)
   function fade() {
     const f = ((a % n) + n) % n, i0 = Math.floor(f), i1 = (i0 + 1) % n, m = f - i0;
-    if (studio) {
-      /* photographs registered to one scale: each view stays sharp and squeezes as it turns away; the hand-over is short */
-      const e = m * m * (3 - 2 * m), x = Math.min(1, Math.max(0, (m - .38) / .24)), cross = x * x * (3 - 2 * x);
-      imgs.forEach((im, i) => {
-        const op = i === i0 ? 1 - cross : i === i1 ? cross : 0;
-        const sx = i === i0 ? 1 - .16 * e : i === i1 ? .84 + .16 * e : 1;
-        im.style.opacity = op.toFixed(3); im.style.transform = `scaleX(${sx.toFixed(3)})`;
-      });
-      return;
-    }
     imgs.forEach((im, i) => { im.style.opacity = (i === i0 ? 1 - m : i === i1 ? m : 0).toFixed(3); im.style.transform = `scaleX(${(i === i0 ? 1 - 0.12 * m : i === i1 ? 0.88 + 0.12 * m : 1).toFixed(3)})`; });
   }
   function draw() {
@@ -1498,7 +1488,7 @@ function startTurn(el, angles) {
     draw(); raf = requestAnimationFrame(loop);
   }
   const ready = () => Promise.all(imgs.map(im => im.complete && im.naturalWidth ? Promise.resolve() : new Promise(r => { im.onload = r; im.onerror = r; }))) ;
-  if (canvas && n >= 2 && !studio) ready().then(async () => {
+  if (canvas && n >= 2) ready().then(async () => {
     if (!el.isConnected) return;
     const baseSrc = imgs.map(im => /\/dress-\d\.webp(\?|$)/.test(im.src) ? im.src.replace(/dress-(\d)\.webp/, 'dress-base-$1.webp') : null);
     const loadImg = src => new Promise(r => { if (!src) return r(null); const b = new Image(); b.crossOrigin = 'anonymous'; b.onload = () => r(b); b.onerror = () => r(null); b.src = src; });
@@ -1512,6 +1502,7 @@ function startTurn(el, angles) {
       if (li.every(Boolean) && lower.strands && gOk) { try { gl = turnGL3(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
       if (!gl && li.every(Boolean)) { try { gl = turnGL2(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
     }
+    if (studio) { try { gl = tailoringMesh(canvas, imgs); } catch (err) { console.warn(err); } }
     if (!gl) { try { gl = turnGL(canvas, imgs, bases, el.hasAttribute('data-nostand')); } catch (e) { gl = null; } }
     if (gl) { el.classList.add('gl-on'); draw(); }
   });
@@ -1519,7 +1510,7 @@ function startTurn(el, angles) {
   el.addEventListener('pointermove', e => { if (!drag) return; a = drag.a - (e.clientX - drag.x) / 160; const now = performance.now();
     vel = Math.max(-3, Math.min(3, -(e.clientX - drag.lx) / 160 / Math.max(.012, (now - drag.time) / 1000)));
     drag.time = now; drag.lx = e.clientX; });
-  const end = () => { if (drag && studio) { const to = Math.round(a + Math.max(-.45, Math.min(.45, vel * .18))); vel = 0; transition = { from: a, to, start: performance.now() }; } drag = null; idle = 0; el.classList.remove('drag'); };
+  const end = () => { drag = null; idle = 0; el.classList.remove('drag'); };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
   el.turnBy = step => { const to=Math.round(transition ? transition.to : a)+step; vel=0; if(reduced.matches)el.setAngle(to); else transition={from:a,to,start:performance.now()}; };
   el.setAngle = v => { transition=null; a = v; vel = 0; idle = -1e9; draw(); };
@@ -1582,7 +1573,7 @@ const tailoringAngles = [
 ];
 const tailoringPhotoOrder = [0,3,2,1];
 function tailoringSection() {
-  const frames = tailoringAngles.map((angle,i) => `<img src="media/tailoring-turn-${tailoringPhotoOrder[i]}.webp" alt="${esc(t(angle))}" style="opacity:${i === 0 ? 1 : 0}">`).join('');
+  const frames = tailoringAngles.map((angle,i) => `<img src="media/tailoring-view-${tailoringPhotoOrder[i]}.webp" alt="${esc(t(angle))}" style="opacity:${i === 0 ? 1 : 0}">`).join('');
   return `<section class="blk tailoring"><div class="blk-head"><h2>${t(viewText.title)}</h2><p>${t(viewText.hint)}</p></div>
     <div class="tailoring-panel"><div class="turn tailoring-turn"><div class="stage">${frames}</div><canvas class="gl" aria-hidden="true"></canvas><div class="angle"><b></b></div></div></div>
     <div class="turn-controls"><button type="button" data-step="-1" aria-label="${t(viewText.previous)}">‹</button><button type="button" data-photo>${t(viewText.photo)}</button><button type="button" data-step="1" aria-label="${t(viewText.next)}">›</button></div></section>`;
