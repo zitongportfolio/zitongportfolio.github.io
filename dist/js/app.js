@@ -352,7 +352,22 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
   const all = imgs.concat(low, garm);
   if (all.some(im => !im || im.naturalWidth !== W || im.naturalHeight !== H)) return null;
   const spans = imgs.concat(low).map(turnSpans); if (spans.some(s => !s)) return null;
-  const STEP = Math.PI / 2, FX = 549.5, ROWS = n + m;
+  const STEP = Math.PI / 2, FX = 549.5, ROWS = n + m + 4, TR = n + m;
+  /* neckline: for every column of each garment photograph, the height where the fabric starts.
+     While turning, the two photographs are bent so their necklines meet at an interpolated height. */
+  const tops = garm.map(im => {
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0);
+    const d = cx.getImageData(0, 0, W, Math.round(H * .5)).data, hh = Math.round(H * .5), t = new Float32Array(W).fill(NaN);
+    for (let x = 0; x < W; x++) { let run = 0; for (let y = 0; y < hh; y++) { if (d[(y * W + x) * 4 + 3] > 128) { if (++run >= 6) { t[x] = y - 5; break; } } else run = 0; } }
+    const ok = []; for (let x = 0; x < W; x++) if (!isNaN(t[x])) ok.push(x);
+    if (!ok.length) return t.fill(H * .25);
+    for (let x = 0; x < W; x++) if (isNaN(t[x])) { let b = ok[0]; for (const q of ok) if (Math.abs(q - x) < Math.abs(b - x)) b = q; t[x] = t[b]; }
+    const o = new Float32Array(W), buf = [];
+    for (let x = 0; x < W; x++) { buf.length = 0; for (let k = Math.max(0, x - 7); k <= Math.min(W - 1, x + 7); k++) buf.push(t[k]); buf.sort((p, q) => p - q); o[x] = buf[buf.length >> 1]; }
+    const g = new Float32Array(W); for (let x = 0; x < W; x++) { let a = 0, w = 0; for (let k = -12; k <= 12; k++) { const q = Math.min(W - 1, Math.max(0, x + k)), e = Math.exp(-k * k / 50); a += o[q] * e; w += e; } g[x] = a / w; }
+    return g;
+  });
   /* ---- garment shell: per-row ellipse (centre cu,cv; half-axes A,B) covering all four outlines ---- */
   const hu0 = new Float32Array(H), hu1 = new Float32Array(H), hv0 = new Float32Array(H), hv1 = new Float32Array(H);
   for (let y = 0; y < H; y++) {
@@ -372,7 +387,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
   const fs = `precision highp float;varying vec2 uv;
   uniform sampler2D g0,g1,g2,g3,tC,tD,hl,sp;
   uniform float ang,t,rA,rB,hA,hB,t2,rC,rD,hC,hD,st2,lag1,lag2,flare,tm;
-  const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX},VB=-58.,UPA=${opt.upA||420}.,UPB=${opt.upB||520}.;
+  const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX},VB=-58.,TR=${TR}.0,UPA=${opt.upA||420}.,UPB=${opt.upB||520}.;
   ${formProfile()}
   vec3 rad(float y){if(y<140.)return vec3(43.);return prof(y);}
   float hsh(vec3 p){return fract(sin(dot(floor(p),vec3(12.9898,78.233,37.719)))*43758.5453);}
@@ -458,6 +473,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    vec4 A=texture2D(X,vec2(xA/W,y/H)),B=texture2D(Y,vec2(xB/W,y/H));
    float den=wA*A.a+wB*B.a;
    return vec4((wA*A.rgb*A.a+wB*B.rgb*B.a)/max(den,1e-6),den/max(wA+wB,1e-6));}
+  float topAt(float k,float x){vec4 v=texture2D(sp,vec2((clamp(x,0.,W-1.)+.5)/H,(TR+k+.5)/${ROWS}.0));return dec(v.rg);}
   vec4 view(float k,vec2 q){if(k<.5)return texture2D(g0,q);if(k<1.5)return texture2D(g1,q);if(k<2.5)return texture2D(g2,q);return texture2D(g3,q);}
   /* upper body: the two nearest photographs, each wrapped round its own outline (keeps bust, back and seams photographic) */
   vec4 pairV(float rX,float rY,float x,float y,float co,float ro,float stp,float tt){
@@ -469,12 +485,14 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    float xB=o?cB+rb*sign(res)+res*rb/ro:cB+rb*sin(clamp(uB,-PI*.5,PI*.5));
    float wA=(o?.3:(abs(uA)<=PI*.5+.001?cos(uA)*cos(uA)+1e-4:0.))*(1.-tt);
    float wB=(o?.3:(abs(uB)<=PI*.5+.001?cos(uB)*cos(uB)+1e-4:0.))*tt;
-   vec4 A=view(rX,vec2(xA/W,y/H)),B=view(rY,vec2(xB/W,y/H));
    float kA=wA/max(wA+wB,1e-6),kB=1.-kA;
+   float ks=smoothstep(.4,.6,kA);
+   float tA=topAt(rX,xA),tB=topAt(rY,xB),tI=mix(tB,tA,smoothstep(.1,.9,kA));
+   float fall=1.-smoothstep(tI+20.,tI+200.,y);
+   vec4 A=view(rX,vec2(xA/W,(y+(tA-tI)*fall)/H)),B=view(rY,vec2(xB/W,(y+(tB-tI)*fall)/H));
    /* fabric both photographs show is blended; a piece only one photograph shows (a drape or wax standing off the body)
       belongs to that side, so it is shown only while that photograph faces the viewer and never floats over the form */
-   float both=A.a*B.a,onlyA=A.a*(1.-B.a)*smoothstep(.62,.9,kA),onlyB=B.a*(1.-A.a)*smoothstep(.62,.9,kB);
-   float ks=smoothstep(.4,.6,kA);
+   float both=A.a*B.a,onlyA=A.a*(1.-B.a)*smoothstep(.72,.95,kA),onlyB=B.a*(1.-A.a)*smoothstep(.72,.95,kB);
    vec3 c=both*mix(B.rgb,A.rgb,ks)+onlyA*A.rgb+onlyB*B.rgb;
    float al=both+onlyA+onlyB;
    float edge=1.-smoothstep(1.,1.05,abs(s));                 /* nothing floats outside the outline */
@@ -525,6 +543,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
   const enc = (arr, o, v) => { const q = Math.min(65535, Math.max(0, Math.round(v * 16))); arr[o] = q >> 8; arr[o + 1] = q & 255; };
   const sd = new Uint8Array(H * ROWS * 4);
   spans.forEach((s, r) => { for (let y = 0; y < H; y++) { const o = (r * H + y) * 4; enc(sd, o, s.L[y]); enc(sd, o + 2, s.R[y]); } });
+  tops.forEach((t, k) => { for (let x = 0; x < W; x++) { const o = ((TR + k) * H + x) * 4; enc(sd, o, t[x]); enc(sd, o + 2, t[x]); } });
   const hd = new Uint8Array(H * 2 * 4);
   for (let y = 0; y < H; y++) { const h = hull(y); enc(hd, y * 4, h.cu + 2048); enc(hd, y * 4 + 2, h.A); enc(hd, (H + y) * 4, h.cv + 2048); enc(hd, (H + y) * 4 + 2, h.B); }
   const spT = tex(null, H, ROWS, sd), hlT = tex(null, H, 2, hd);
@@ -1107,7 +1126,10 @@ function startTurn(el, angles) {
   let transition=null;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const SPEED = studio ? 0 : 0.18;
-  let previousAngle = a, sway = 0, swayVelocity = 0;
+  /* turntable pacing: the dress lingers at the four photographed views and passes quickly between them */
+  const EASE = studio ? 0 : .72;
+  const shown = v => { const k = Math.floor(v), f = v - k; return k + f - Math.sin(2 * Math.PI * f) * EASE / (2 * Math.PI); };
+  let previousAngle = shown(a), sway = 0, swayVelocity = 0;
   /* fringe physics: two pendulum-like springs (short and long strands) for the trailing angle, one for the outward swing */
   const phys = { lag1: 0, lag2: 0, flare: 0, time: 0 }, pv = { lag1: 0, lag2: 0, flare: 0 }; // quarter-turns per second (≈17 s for a full turn)
   function fade() {
@@ -1125,7 +1147,7 @@ function startTurn(el, angles) {
     imgs.forEach((im, i) => { im.style.opacity = (i === i0 ? 1 - m : i === i1 ? m : 0).toFixed(3); im.style.transform = `scaleX(${(i === i0 ? 1 - 0.12 * m : i === i1 ? 0.88 + 0.12 * m : 1).toFixed(3)})`; });
   }
   function draw() {
-    if (gl) gl(a, gl.physics ? (el._phys || phys) : 0); else fade();
+    if (gl) gl(shown(a), gl.physics ? (el._phys || phys) : 0); else fade();
     const f = ((a % n) + n) % n, lab = t(angles[Math.round(f) % n]);
     if (lab !== lastLab) { label.textContent = lab; lastLab = lab; }
   }
@@ -1141,8 +1163,8 @@ function startTurn(el, angles) {
       a += (speed + vel) * dt;
       vel *= Math.exp(-5 * dt);
     }
-    const angularSpeed = (a - previousAngle) / Math.max(dt, .001);
-    previousAngle = a;
+    const sa = shown(a), angularSpeed = (sa - previousAngle) / Math.max(dt, .001);
+    previousAngle = sa;
     const target = Math.max(-12, Math.min(12, -angularSpeed * 7));
     swayVelocity += ((target - sway) * 45 - swayVelocity * 8) * dt;
     sway += swayVelocity * dt;
