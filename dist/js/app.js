@@ -342,11 +342,63 @@ function registerDressViews(frames, garment, lace, laceAngles) {
   };
   return [frames.map((im,i)=>align(im,heights[i])),garment.map((im,i)=>align(im,heights[i])),lace.map((im,i)=>align(im,heightAt(laceAngles[i])))];
 }
+// Trace the wax and lace on the original photos in the 540 × 400 bodice crop
+// whose top-left is (280, 140). The right armhole also restores its rear rim.
+function dressBodiceMasks(frames, garment) {
+  const paths = [
+    null,
+    `M 112 404 L 112 321 C 116 305 121 295 123 272
+    C 124 233 130 182 144 146 C 155 119 171 100 195 91
+    C 218 80 241 85 260 92 L 289 94 C 325 81 348 87 373 113
+    L 464 271 L 490 404 Z
+    M 149 283 C 141 262 141 229 144 201 C 148 173 159 148 175 129
+    C 191 112 207 102 225 102 Q 241 102 250 114
+    Q 245 145 247 176 L 261 185 L 252 208 Q 244 230 219 255
+    Q 194 279 171 287 Q 156 297 149 283 Z`,
+    `M 71 404 L 83 288 Q 91 281 96 282 L 103 276 L 110 281
+    L 118 272 L 124 276 L 131 267 Q 142 267 145 259
+    L 154 263 L 160 253 L 170 250 Q 173 236 186 231
+    L 192 225 L 201 225 Q 211 216 218 225 L 227 216
+    Q 231 206 240 206 L 248 198 Q 258 195 267 204 L 278 207
+    L 287 205 Q 294 197 303 203 L 311 196 L 321 200 L 330 191
+    L 337 193 L 346 180 L 356 183 L 365 174 L 373 177
+    Q 378 153 385 135 Q 389 119 398 108 Q 406 101 420 105
+    L 477 117 L 540 270 L 540 404 Z`,
+    `M 103 404 L 107 324 Q 127 276 151 258 L 167 240
+    Q 173 227 170 218 Q 165 191 169 165 Q 170 151 179 146
+    Q 183 143 193 145 L 201 141 Q 205 154 202 173
+    Q 205 189 198 207 L 197 220 Q 211 228 219 246
+    L 224 269 Q 242 275 252 279 L 267 281 L 276 286
+    Q 291 282 309 286 L 318 282 L 331 284 L 342 278
+    L 354 281 L 364 276 L 375 278 L 385 270
+    Q 401 257 415 251 L 440 243 L 449 404 Z`
+  ];
+  return garment.map((im, i) => {
+    if (!paths[i]) return im;
+    const c = document.createElement('canvas');
+    c.width = c.naturalWidth = im.naturalWidth;
+    c.height = c.naturalHeight = im.naturalHeight;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(im, 0, 0);
+    const bottom = 540;
+    ctx.clearRect(0, 195, c.width, bottom - 195);
+    ctx.save();
+    ctx.translate(280, 140);
+    ctx.clip(new Path2D(paths[i]), 'evenodd');
+    ctx.translate(-280, -140);
+    ctx.drawImage(i === 1 ? frames[i] : im, 0, 195, c.width, bottom - 195,
+      0, 195, c.width, bottom - 195);
+    ctx.restore();
+    return c;
+  });
+}
+
 function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
   const gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: true });
   if (!gl) return null;
   const n = imgs.length, m = low.length, W = imgs[0].naturalWidth, H = imgs[0].naturalHeight;
   if (n !== 4 || !garm || garm.length !== 4) return null;
+  garm = dressBodiceMasks(imgs, garm);
   const registered = registerDressViews(imgs, garm, low, lowAng);
   if (registered) [imgs,garm,low] = registered;
   const all = imgs.concat(low, garm);
@@ -523,6 +575,12 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    vec4 A=view(rX,vec2(xA/W,(y+delta*kB*fall)/H));
    vec4 B=view(rY,vec2(xB/W,(y-delta*kA*fall)/H));
 
+   // After the right profile, the inner rim passes behind the form.
+   // Its mask must not be wrapped forward across the exposed back.
+   if(rX==1.){
+    float rim=(1.-smoothstep(515.,544.,xA))*(1.-smoothstep(385.,438.,y));
+    A.a*=1.-rim*smoothstep(.10,.46,tt);
+   }
    float visibleA=smoothstep(0.,.19,faceA),visibleB=smoothstep(0.,.19,faceB);
    float covA=A.a*max(visibleA,1.-smoothstep(0.,.055,tt));
    float covB=B.a*max(visibleB,smoothstep(.945,1.,tt));
@@ -554,7 +612,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
     vec2 contact=mix(span(rA,sy),span(rB,sy),e);
     float cc=(contact.x+contact.y)*.5,cr=max((contact.y-contact.x)*.5,1.);
     float fabric=pairV(rA,rB,x,sy,cc,cr,t).a;
-    fm.rgb*=1.-.10*smoothstep(.12,.83,fabric)*(1.-smoothstep(UPA-28.,UPA,y));
+    fm.rgb*=1.-.06*smoothstep(.12,.83,fabric)*(1.-smoothstep(UPA-28.,UPA,y));
    }
    col+=fm*(1.-col.a);
    float kL=smoothstep(hem-150.,hem-110.,y);                  /* lace starts tucked up behind the skirt, so no gap can open */
