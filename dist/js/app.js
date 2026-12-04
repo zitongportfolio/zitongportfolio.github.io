@@ -503,7 +503,8 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    take(g0,0.,u,v,y,gn,h,acc,ws);take(g1,1.,u,v,y,gn,h,acc,ws);take(g2,2.,u,v,y,gn,h,acc,ws);take(g3,3.,u,v,y,gn,h,acc,ws);
    float a=acc.a/max(ws,1e-6);
    return vec4(acc.rgb/max(acc.a,1e-6),min(a,1.)*cov);}
-  vec4 dressForm(float x,float y){
+  vec4 dressForm(float x,float y,out float depth){
+   depth=-10000.;
    if(y<128.||y>540.)return vec4(0.);
    vec3 P=rad(y),P0=rad(y-1.),P1=rad(y+1.);
    float A=P.x,B=(P.y+P.z)*.5,vc=(P.y-P.z)*.5,dA=(P1.x-P0.x)*.5,dB=(P1.y+P1.z-P0.y-P0.z)*.25,dvc=(P1.y-P1.z-P0.y+P0.z)*.25;
@@ -512,6 +513,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    if(cov<=0.)return vec4(0.);
    float qa=s*s/(A*A)+c*c/(B*B),qb=2.*xq*(-c*s/(A*A)+s*c/(B*B)),qc=xq*xq*(c*c/(A*A)+s*s/(B*B))-1.;
    float zq=(-qb+sqrt(max(qb*qb-4.*qa*qc,0.)))/(2.*qa);
+   depth=zq+vc*c;
    float u=xq*c-zq*s,w=xq*s+zq*c,v=w+vc;
    vec3 g=vec3(2.*u/(A*A),-2.*u*u*dA/(A*A*A)-2.*w*w*dB/(B*B*B)-2.*w*dvc/(B*B),2.*w/(B*B));
    vec3 nrm=normalize(vec3(g.x*c+g.z*s,g.y,-g.x*s+g.z*c));
@@ -552,6 +554,18 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    return min(a,b)>0.?mix(a,b,fract(x)):0.;
   }
   vec4 view(float k,vec2 q){if(k<.5)return texture2D(g0,q);if(k<1.5)return texture2D(g1,q);if(k<2.5)return texture2D(g2,q);return texture2D(g3,q);}
+  // The raised lace is offset from the fitted bodice along each camera's
+  // viewing axis. These windows locate the exposed crest in each photograph.
+  float shoulderRelief(float viewIndex,float x,float y){
+   vec2 bounds=vec2(330.,510.);
+   if(viewIndex==1.)bounds=vec2(522.,707.);
+   if(viewIndex==2.)bounds=vec2(643.,786.);
+   if(viewIndex==3.)bounds=vec2(437.,519.);
+   float across=smoothstep(bounds.x-24.,bounds.x+21.,x)
+     *(1.-smoothstep(bounds.y-21.,bounds.y+24.,x));
+   float height=smoothstep(205.,253.,y)*(1.-smoothstep(345.,473.,y));
+   return across*height;
+  }
   /* Project the two visible photos, registering only nearby edges on the bodice.
      Folds outside that overlap stay on the side where they were photographed. */
   vec4 pairV(float rX,float rY,float x,float y,float co,float ro,float tt){
@@ -565,6 +579,11 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    float wA=(faceA*faceA+1e-5)*(1.-tt),wB=(faceB*faceB+1e-5)*tt;
    float kA=wA/(wA+wB),kB=1.-kA;
 
+   // Pull the raised folds through a separate depth as they turn. The cloth
+   // against the form stays at its fitted projection, and the key views keep
+   // their original registration.
+   xA-=19.*shoulderRelief(rX,xA,y)*smoothstep(.08,.42,faceA)*sin(tt*PI*.5);
+   xB+=19.*shoulderRelief(rY,xB,y)*smoothstep(.08,.42,faceB)*sin((1.-tt)*PI*.5);
    float tA=topAt(rX,xA),tB=topAt(rY,xB),delta=tA-tB;
    // The back and left photos see the same bodice edge at different heights.
    float backLeft=step(1.5,rX)*(1.-step(2.5,rX));
@@ -579,7 +598,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    // Its mask must not be wrapped forward across the exposed back.
    if(rX==1.){
     float rim=(1.-smoothstep(515.,544.,xA))*(1.-smoothstep(385.,438.,y));
-    A.a*=1.-rim*smoothstep(.10,.46,tt);
+    A.a*=1.-rim*smoothstep(.07,.38,tt);
    }
    float visibleA=smoothstep(0.,.19,faceA),visibleB=smoothstep(0.,.19,faceB);
    float covA=A.a*max(visibleA,1.-smoothstep(0.,.055,tt));
@@ -591,6 +610,35 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    vec3 c=both*mix(B.rgb,A.rgb,smoothstep(.26,.74,kA))+onlyA*A.rgb+onlyB*B.rgb;
    float edge=1.-smoothstep(1.,1.035,abs(s));
    return vec4(c/max(al,1e-6),edge*al);}
+  // The loose shoulder fold has its own curved surface. Its centre and
+  // cross-section live in dress space, so turning changes both its projection
+  // and which side of the form it passes on.
+  vec4 shoulderFold(float x,float y,out float depth){
+   float drop=smoothstep(242.,416.,y);
+   vec2 center=vec2(mix(-162.,-176.,drop),mix(87.,108.,drop));
+   vec2 radius=vec2(mix(48.,73.,drop),mix(38.,58.,drop));
+   vec2 across=vec2(cos(ang),sin(ang)),toward=vec2(-across.y,across.x);
+   float offset=x-FX-dot(center,across);
+   float width=length(radius*across);
+   depth=-10000.;
+   if(abs(offset)>width+.5)return vec4(0.);
+   vec2 inverse=1./(radius*radius),line=offset*across;
+   float a=dot(toward*toward,inverse),b=dot(line*toward,inverse);
+   float c=dot(line*line,inverse)-1.;
+   float z=(-b-sqrt(max(0.,b*b-a*c)))/a;
+   vec2 local=line+z*toward;
+   depth=z+dot(center,toward);
+   vec2 normal=-normalize(local*inverse);
+   float acrossFold=local.x/radius.x;
+   vec2 photo=vec2(716.+25.*acrossFold,325.+(y-230.)*.65+6.*acrossFold);
+   vec4 lace=texture2D(g2,photo/vec2(W,H));
+   float light=.69+.25*max(0.,dot(normal,normalize(vec2(-.65,-.76))));
+   float lip=smoothstep(.68,1.,abs(offset)/width);
+   lace.rgb*=light+.085*lip;
+   lace.a*=clamp(width-abs(offset)+.5,0.,1.);
+   return lace;
+  }
+  vec4 over(vec4 front,vec4 back){return front+back*(1.-front.a);}
   void main(){float y=uv.y*H,x=uv.x*W;
    /* garment layer: the two nearest photographs, each mapped round its own outline (keeps folds registered best) */
    vec2 sa=span(rA,y),sb=span(rB,y);float e=.5-.5*cos(PI*t);
@@ -605,7 +653,8 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
     g.a*=mix(min(1.,p.a*1.6),1.,clip);                        /* through the waist the shell stays inside the photographed outline */
     float aa=up.a+g.a*wS;up.rgb=(up.rgb*up.a+g.rgb*g.a*wS)/max(aa,1e-6);up.a=aa;}
    vec4 col=vec4(up.rgb*up.a,up.a);
-   vec4 fm=dressForm(x,y);
+   float formDepth;
+   vec4 fm=dressForm(x,y,formDepth);
    // The fabric casts a narrow contact shadow onto the exposed form at the neckline.
    if(fm.a>0. && col.a<.98 && y>205. && y<UPA){
     float sy=y+4.;
@@ -614,7 +663,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
     float fabric=pairV(rA,rB,x,sy,cc,cr,t).a;
     fm.rgb*=1.-.06*smoothstep(.12,.83,fabric)*(1.-smoothstep(UPA-28.,UPA,y));
    }
-   col+=fm*(1.-col.a);
+   vec4 fold=vec4(0.);float foldDepth=-10000.;
    // The inner face of the drape sits behind both the foreground lace and the
    // form. Borrow texture from the photographed back fold only where the
    // projected outer drape confirms a material edge to the right.
@@ -622,7 +671,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    if(rA==1.)liningPhase=smoothstep(.32,.54,t);
    if(rA==2.)liningPhase=1.-smoothstep(.025,.11,t);
    float liningEdge=Ro+.021*ro;
-   if(liningPhase>0. && x>FX+75. && x<liningEdge && y>230. && y<440. && col.a<.995){
+   if(liningPhase>0. && x>FX+75. && x<liningEdge && y>230. && y<440. && up.a<.995){
     float extent=min(78.,liningEdge-x),rim=0.;
     for(int j=1;j<=6;j++){
      float f=float(j)/7.;
@@ -637,14 +686,18 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
     float lowerAlpha=pairV(rA,rB,x+min(12.,extent*.5),lowerY,lowerCenter,lowerRadius,t).a;
     rim=max(rim,lowerAlpha*smoothstep(1.,8.,Ro-x));
     float height=smoothstep(231.,263.,y)*(1.-smoothstep(408.,440.,y));
-    float inset=clamp((Ro-x)/64.,0.,1.);
-    vec4 lace=texture2D(g2,vec2((730.-24.*inset)/W,(335.+(y-230.)*.46)/H));
-    float nearBack=rA==1.?smoothstep(.84,.91,t):1.;
+    vec4 lace=shoulderFold(x,y,foldDepth);
+    float nearBack=rA==1.?smoothstep(.79,.88,t):1.;
     float closedFold=nearBack*smoothstep(2.,7.,liningEdge-x)
       *smoothstep(267.,285.,y)*(1.-smoothstep(390.,420.,y));
     float backing=liningPhase*height*max(smoothstep(.08,.53,rim),closedFold)*lace.a;
-    col+=vec4(lace.rgb*.92*backing,backing)*(1.-col.a);
+    fold=vec4(lace.rgb*backing,backing);
    }
+   // The photographed outer lace, the loose fold and the form are separate
+   // surfaces. Sort the loose fold against the form at the ray intersection.
+   float inFront=smoothstep(-3.,3.,foldDepth-formDepth);
+   vec4 middle=mix(over(fm,fold),over(fold,fm),inFront);
+   col=over(col,middle);
    float kL=smoothstep(hem-150.,hem-110.,y);                  /* lace starts tucked up behind the skirt, so no gap can open */
    if(kL>0.){
     float d=clamp((y-hem)/460.,0.,1.3),p=pow(d,1.45);
