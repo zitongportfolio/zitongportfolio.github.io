@@ -405,38 +405,28 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
   if (all.some(im => !im || im.naturalWidth !== W || im.naturalHeight !== H)) return null;
   const spans = imgs.concat(low).map(turnSpans); if (spans.some(s => !s)) return null;
   const STEP = Math.PI / 2, FX = 549.5, ROWS = n + m + 4, TR = n + m;
-  // Trace the fabric edge below the dress form's cap. Close narrow peaks in the
-  // trace so raised wax and shoulder folds cannot pull the adjacent neckline up.
-  const tops = garm.map(im => {
-    const c = document.createElement('canvas'); c.width = W; c.height = H;
-    const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0);
-    const top = Math.round(H * .11), height = Math.round(H * .39);
-    const data = cx.getImageData(0, top, W, height).data;
-    const edge = new Float32Array(W);
+  // Find the reference neckline for texture registration. Erase the tall
+  // shoulder from this trace: its texture belongs to the separate mesh.
+  const fabricEdges = garm.map((im, index) => {
+    const c = document.createElement('canvas'); c.width = W; c.height = 540;
+    const cx = c.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(im, 0, 0);
+    const alpha = cx.getImageData(0, 0, W, c.height).data;
+    const floor = [369, 378, 315, 367][index];
+    const edges = new Float32Array(W);
     for (let x = 0; x < W; x++) {
       let run = 0;
-      for (let y = 0; y < height; y++) {
-        run = data[(y * W + x) * 4 + 3] > 128 ? run + 1 : 0;
-        if (run === 8) { edge[x] = top + y - 7; break; }
+      for (let y = floor; y < c.height; y++) {
+        run = alpha[(y * W + x) * 4 + 3] > 170 ? run + 1 : 0;
+        if (run === 10) { edges[x] = y - 9; break; }
       }
     }
-    const filter = (values, radius, reduce) => values.map((value, x) => {
-      if (!edge[x]) return 0;
-      for (let i = Math.max(0, x - radius); i <= Math.min(W - 1, x + radius); i++) {
-        if (values[i]) value = reduce(value, values[i]);
+    return edges.map((value, x) => {
+      let total = 0, count = 0;
+      for (let i = Math.max(0, x - 5); i <= Math.min(W - 1, x + 5); i++) {
+        if (edges[i]) { total += edges[i]; count++; }
       }
-      return value;
-    });
-    const neckline = filter(filter(edge, 24, Math.max), 24, Math.min);
-    return neckline.map((value, x) => {
-      if (!value) return 0;
-      let sum = 0, weight = 0;
-      for (let i = Math.max(0, x - 10); i <= Math.min(W - 1, x + 10); i++) {
-        if (!neckline[i]) continue;
-        const w = 11 - Math.abs(i - x);
-        sum += neckline[i] * w; weight += w;
-      }
-      return sum / weight;
+      return count ? total / count : value;
     });
   });
   /* ---- garment shell: per-row ellipse (centre cu,cv; half-axes A,B) covering all four outlines ---- */
@@ -458,7 +448,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
   const fs = `precision highp float;varying vec2 uv;
   uniform sampler2D g0,g1,g2,g3,tC,tD,hl,sp;
   uniform float ang,t,rA,rB,hA,hB,t2,rC,rD,hC,hD,st2,lag1,lag2,flare,tm;
-  const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX},VB=-58.,TR=${TR}.0,UPA=${opt.upA||420}.,UPB=${opt.upB||520}.;
+  const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX},VB=-58.;
   ${formProfile()}
   vec3 rad(float y){if(y<140.)return vec3(43.);return prof(y);}
   float hsh(vec3 p){return fract(sin(dot(floor(p),vec3(12.9898,78.233,37.719)))*43758.5453);}
@@ -503,8 +493,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    take(g0,0.,u,v,y,gn,h,acc,ws);take(g1,1.,u,v,y,gn,h,acc,ws);take(g2,2.,u,v,y,gn,h,acc,ws);take(g3,3.,u,v,y,gn,h,acc,ws);
    float a=acc.a/max(ws,1e-6);
    return vec4(acc.rgb/max(acc.a,1e-6),min(a,1.)*cov);}
-  vec4 dressForm(float x,float y,out float depth){
-   depth=-10000.;
+  vec4 dressForm(float x,float y){
    if(y<128.||y>540.)return vec4(0.);
    vec3 P=rad(y),P0=rad(y-1.),P1=rad(y+1.);
    float A=P.x,B=(P.y+P.z)*.5,vc=(P.y-P.z)*.5,dA=(P1.x-P0.x)*.5,dB=(P1.y+P1.z-P0.y-P0.z)*.25,dvc=(P1.y-P1.z-P0.y+P0.z)*.25;
@@ -513,7 +502,6 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    if(cov<=0.)return vec4(0.);
    float qa=s*s/(A*A)+c*c/(B*B),qb=2.*xq*(-c*s/(A*A)+s*c/(B*B)),qc=xq*xq*(c*c/(A*A)+s*s/(B*B))-1.;
    float zq=(-qb+sqrt(max(qb*qb-4.*qa*qc,0.)))/(2.*qa);
-   depth=zq+vc*c;
    float u=xq*c-zq*s,w=xq*s+zq*c,v=w+vc;
    vec3 g=vec3(2.*u/(A*A),-2.*u*u*dA/(A*A*A)-2.*w*w*dB/(B*B*B)-2.*w*dvc/(B*B),2.*w/(B*B));
    vec3 nrm=normalize(vec3(g.x*c+g.z*s,g.y,-g.x*s+g.z*c));
@@ -546,97 +534,11 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    vec4 A=texture2D(X,vec2(xA/W,y/H)),B=texture2D(Y,vec2(xB/W,y/H));
    float den=wA*A.a+wB*B.a;
    return vec4((wA*A.rgb*A.a+wB*B.rgb*B.a)/max(den,1e-6),den/max(wA+wB,1e-6));}
-  float topAt(float k,float x){
-   x=clamp(x-.5,0.,W-1.);
-   float row=(TR+k+.5)/${ROWS}.0;
-   float a=dec(texture2D(sp,vec2((floor(x)+.5)/H,row)).rg);
-   float b=dec(texture2D(sp,vec2((min(floor(x)+1.,W-1.)+.5)/H,row)).rg);
-   return min(a,b)>0.?mix(a,b,fract(x)):0.;
-  }
-  vec4 view(float k,vec2 q){if(k<.5)return texture2D(g0,q);if(k<1.5)return texture2D(g1,q);if(k<2.5)return texture2D(g2,q);return texture2D(g3,q);}
-  // The raised lace is offset from the fitted bodice along each camera's
-  // viewing axis. These windows locate the exposed crest in each photograph.
-  float shoulderRelief(float viewIndex,float x,float y){
-   vec2 bounds=vec2(330.,510.);
-   if(viewIndex==1.)bounds=vec2(522.,707.);
-   if(viewIndex==2.)bounds=vec2(643.,786.);
-   if(viewIndex==3.)bounds=vec2(437.,519.);
-   float across=smoothstep(bounds.x-24.,bounds.x+21.,x)
-     *(1.-smoothstep(bounds.y-21.,bounds.y+24.,x));
-   float height=smoothstep(205.,253.,y)*(1.-smoothstep(345.,473.,y));
-   return across*height;
-  }
-  /* Project the two visible photos, registering only nearby edges on the bodice.
-     Folds outside that overlap stay on the side where they were photographed. */
-  vec4 pairV(float rX,float rY,float x,float y,float co,float ro,float tt){
-   vec2 a=span(rX,y),b=span(rY,y);
-   float cA=(a.x+a.y)*.5,ra=max((a.y-a.x)*.5,1.),cB=(b.x+b.y)*.5,rb=max((b.y-b.x)*.5,1.);
-   float s=(x-co)/ro,sc=clamp(s,-1.,1.),res=(s-sc)*ro;
-   float uA=asin(sc)-tt*PI*.5,uB=uA+PI*.5;
-   float xA=cA+ra*(sin(clamp(uA,-PI*.5,PI*.5))+res/ro);
-   float xB=cB+rb*(sin(clamp(uB,-PI*.5,PI*.5))+res/ro);
-   float faceA=max(cos(uA),0.),faceB=max(cos(uB),0.);
-   float wA=(faceA*faceA+1e-5)*(1.-tt),wB=(faceB*faceB+1e-5)*tt;
-   float kA=wA/(wA+wB),kB=1.-kA;
-
-   // Pull the raised folds through a separate depth as they turn. The cloth
-   // against the form stays at its fitted projection, and the key views keep
-   // their original registration.
-   xA-=19.*shoulderRelief(rX,xA,y)*smoothstep(.08,.42,faceA)*sin(tt*PI*.5);
-   xB+=19.*shoulderRelief(rY,xB,y)*smoothstep(.08,.42,faceB)*sin((1.-tt)*PI*.5);
-   float tA=topAt(rX,xA),tB=topAt(rY,xB),delta=tA-tB;
-   // The back and left photos see the same bodice edge at different heights.
-   float backLeft=step(1.5,rX)*(1.-step(2.5,rX));
-   float aligned=step(1.,min(tA,tB))*(1.-smoothstep(mix(22.,85.,backLeft),mix(64.,130.,backLeft),abs(delta)));
-   float tI=mix(tB,tA,kA);
-   float fall=aligned*smoothstep(tI-mix(45.,105.,backLeft),tI-12.,y)
-     *(1.-smoothstep(tI+18.,tI+mix(100.,140.,backLeft),y));
-   vec4 A=view(rX,vec2(xA/W,(y+delta*kB*fall)/H));
-   vec4 B=view(rY,vec2(xB/W,(y-delta*kA*fall)/H));
-
-   // After the right profile, the inner rim passes behind the form.
-   // Its mask must not be wrapped forward across the exposed back.
-   if(rX==1.){
-    float rim=(1.-smoothstep(515.,544.,xA))*(1.-smoothstep(385.,438.,y));
-    A.a*=1.-rim*smoothstep(.07,.38,tt);
-   }
-   float visibleA=smoothstep(0.,.19,faceA),visibleB=smoothstep(0.,.19,faceB);
-   float covA=A.a*max(visibleA,1.-smoothstep(0.,.055,tt));
-   float covB=B.a*max(visibleB,smoothstep(.945,1.,tt));
-   float both=covA*covB;
-   float onlyA=covA*(1.-covB)*smoothstep(.53,.90,kA);
-   float onlyB=covB*(1.-covA)*smoothstep(.53,.90,kB);
-   float al=both+onlyA+onlyB;
-   vec3 c=both*mix(B.rgb,A.rgb,smoothstep(.26,.74,kA))+onlyA*A.rgb+onlyB*B.rgb;
-   float edge=1.-smoothstep(1.,1.035,abs(s));
-   return vec4(c/max(al,1e-6),edge*al);}
-  // The loose shoulder fold has its own curved surface. Its centre and
-  // cross-section live in dress space, so turning changes both its projection
-  // and which side of the form it passes on.
-  vec4 innerFold(float x,float y,out float depth){
-   float drop=smoothstep(242.,416.,y);
-   vec2 center=vec2(mix(-162.,-176.,drop),mix(87.,108.,drop));
-   vec2 radius=vec2(mix(48.,73.,drop),mix(38.,58.,drop));
-   vec2 across=vec2(cos(ang),sin(ang)),toward=vec2(-across.y,across.x);
-   float offset=x-FX-dot(center,across);
-   float width=length(radius*across);
-   depth=-10000.;
-   if(abs(offset)>width+.5)return vec4(0.);
-   vec2 inverse=1./(radius*radius),line=offset*across;
-   float a=dot(toward*toward,inverse),b=dot(line*toward,inverse);
-   float c=dot(line*line,inverse)-1.;
-   float z=(-b-sqrt(max(0.,b*b-a*c)))/a;
-   vec2 local=line+z*toward;
-   depth=z+dot(center,toward);
-   vec2 normal=-normalize(local*inverse);
-   float acrossFold=local.x/radius.x;
-   vec2 photo=vec2(716.+25.*acrossFold,325.+(y-230.)*.65+6.*acrossFold);
-   vec4 lace=texture2D(g2,photo/vec2(W,H));
-   float light=.69+.25*max(0.,dot(normal,normalize(vec2(-.65,-.76))));
-   float lip=smoothstep(.68,1.,abs(offset)/width);
-   lace.rgb*=light+.085*lip;
-   lace.a*=clamp(width-abs(offset)+.5,0.,1.);
-   return lace;
+  vec4 capView(float k,vec2 q){
+   if(k<.5)return texture2D(g0,q);
+   if(k<1.5)return texture2D(g1,q);
+   if(k<2.5)return texture2D(g2,q);
+   return texture2D(g3,q);
   }
   vec4 over(vec4 front,vec4 back){return front+back*(1.-front.a);}
   void main(){float y=uv.y*H,x=uv.x*W;
@@ -644,39 +546,20 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    vec2 sa=span(rA,y),sb=span(rB,y);float e=.5-.5*cos(PI*t);
    float Lo=mix(sa.x,sb.x,e),Ro=mix(sa.y,sb.y,e),co=(Lo+Ro)*.5,ro=max((Ro-Lo)*.5,1.);
    float hem=mix(hA,hB,t);
-   /* bodice and upper skirt from the photographs; the shell model takes over below the hips, where it keeps the hem registered */
-   float wS=smoothstep(UPA,UPB,y),clip=smoothstep(UPB,UPB+70.,y);
-   vec4 up=vec4(0.),p=vec4(0.);
-   if(clip<1.){p=pairV(rA,rB,x,y,co,ro,t);p.a=smoothstep(.12,.82,p.a);}   /* crisp outline: no hazy halo where two outlines disagree */
-   if(wS<1.){up=p*(1.-wS);up.rgb=p.rgb;}
-   if(wS>0.){vec4 g=garment(x,y,1.);
-    g.a*=mix(min(1.,p.a*1.6),1.,clip);                        /* through the waist the shell stays inside the photographed outline */
-    float aa=up.a+g.a*wS;up.rgb=(up.rgb*up.a+g.rgb*g.a*wS)/max(aa,1e-6);up.a=aa;}
-   vec4 col=vec4(up.rgb*up.a,up.a);
-   float formDepth;
-   vec4 fm=dressForm(x,y,formDepth);
-   // The fabric casts a narrow contact shadow onto the exposed form at the neckline.
-   if(fm.a>0. && col.a<.98 && y>205. && y<UPA){
-    float sy=y+4.;
-    vec2 contact=mix(span(rA,sy),span(rB,sy),e);
-    float cc=(contact.x+contact.y)*.5,cr=max((contact.y-contact.x)*.5,1.);
-    float fabric=pairV(rA,rB,x,sy,cc,cr,t).a;
-    fm.rgb*=1.-.06*smoothstep(.12,.83,fabric)*(1.-smoothstep(UPA-28.,UPA,y));
+   // The bodice and shoulder use the common mesh pass. The ray shader
+   // supplies only the form, the photographed cap, and the lower skirt.
+   vec4 col=dressForm(x,y);
+   if(y<165.){
+    vec2 q=vec2(x/W,y/H);
+    vec4 a=capView(rA,q),b=capView(rB,q);
+    vec4 cap=mix(vec4(a.rgb*a.a,a.a),vec4(b.rgb*b.a,b.a),e);
+    col=over(cap,col);
    }
-   // The skirt-facing side of the hanging fold is visible through the
-   // sides of the drape. Project it behind the stitched shoulder panel.
-   float phase=rA==1.?smoothstep(.34,.64,t):(rA==2.?1.-smoothstep(.025,.12,t):0.);
-   float rightEdge=Ro+.016*ro;
-   vec4 inside=vec4(0.);float insideDepth=-10000.;
-   if(phase>0. && x>FX+85. && x<rightEdge && y>246. && y<434. && col.a<.99){
-    vec4 lace=innerFold(x,y,insideDepth);
-    float edge=smoothstep(0.,8.,rightEdge-x);
-    float height=smoothstep(246.,275.,y)*(1.-smoothstep(402.,434.,y));
-    float opacity=lace.a*edge*height*phase;
-    inside=vec4(lace.rgb*opacity,opacity);
+   if(y>518.){
+    vec4 skirt=garment(x,y,1.);
+    float alpha=skirt.a*smoothstep(518.,552.,y);
+    col=over(vec4(skirt.rgb*alpha,alpha),col);
    }
-   vec4 middle=mix(over(fm,inside),over(inside,fm),smoothstep(-3.,3.,insideDepth-formDepth));
-   col=over(col,middle);
    float kL=smoothstep(hem-150.,hem-110.,y);                  /* lace starts tucked up behind the skirt, so no gap can open */
    if(kL>0.){
     float d=clamp((y-hem)/460.,0.,1.3),p=pow(d,1.45);
@@ -724,12 +607,12 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
   // One broad lace panel runs from the front seam, over the shoulder,
   // and down into the back seam. Each section shares its edges with the next.
   const shoulder = [
-    [-99, 475, 126, 43, 18], [-111, 413, 128, 42, 18],
+    [-99, 487, 126, 43, 18], [-111, 413, 128, 42, 18],
     [-127, 351, 127, 35, 17], [-144, 288, 87, 26, 14],
     [-151, 247, 53, 20, 11], [-154, 233, 5, 19, 7],
     [-156, 244, -41, 20, 10], [-153, 279, -68, 26, 15],
     [-145, 336, -93, 31, 17], [-132, 410, -107, 39, 19],
-    [-118, 475, -115, 40, 20]
+    [-118, 487, -115, 40, 20]
   ];
   function shoulderCloth(t, s, inner) {
     const at = t * (shoulder.length - 1), i = Math.min(shoulder.length - 2, Math.floor(at));
@@ -752,28 +635,57 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
       v - w * wrap + Math.sign(v) * shell + 13 * waxFold - seamDepth,
       s, y < 275 ? 257 + (y - 232) * .72 : 288 + (y - 275) * .74,
       ease(Math.max(0, Math.min(1, (t - .34) / .32))), inner ? -1 : 0,
-      ease(Math.min(1, t * 15, (1 - t) * 15))];
+      ease(Math.min(1, t * 19, (1 - t) * 19))];
   }
   addCloth((t, s) => shoulderCloth(t, s, false), 52, 14);
   addCloth((t, s) => shoulderCloth(t, s, true), 52, 14);
   const shoulderVertexCount = clothVertices.length / 11;
+  // The gathered lace falls from the same shoulder into the side seam.
+  // Model its opening and three rolled ridges in dress coordinates.
+  addCloth((t, s) => {
+    const w = s * 2 - 1;
+    const envelope = Math.sin(Math.PI * t), edge = Math.sin(Math.PI * s);
+    const a = 2.68 + .24 * t + w * (.29 + .73 * ease(t));
+    const y = 247 + 225 * t + w * w * (23 - 8 * t) + 6 * Math.sin(s * Math.PI * 5) * envelope;
+    const roll = envelope * edge * (17 + 9 * Math.cos(s * 6 * Math.PI));
+    const [side, front, back] = formProfile(y);
+    const width = side + 4 + roll, depth = (front + back) * .5 + 4 + roll;
+    const center = (front - back) * .5;
+    return [width * Math.cos(a), y, center + depth * Math.sin(a),
+      s, 248 + 218 * t, 0, -2, ease(Math.min(1, s * 9, (1 - s) * 9, t * 15, (1 - t) * 14))];
+  }, 42, 24);
 
   // Fit the front, back and side foundations to the same cross-sections as
   // the skirt, with raised cloth above each of the two bust panels.
   function clothPoint(y, angle, lift) {
-    const h = hull(y), waist = 1 - ease(Math.min(1, Math.max(0, (y - 435) / 134)));
-    const gather = (1 - waist) * (5 * Math.cos(6 * angle + y * .014) + 3 * Math.cos(11 * angle - y * .008));
-    return [h.cu + (h.A + lift + gather) * Math.cos(angle), y,
-      h.cv + (h.B + lift + gather) * Math.sin(angle)];
+    const h = hull(y);
+    const waist = ease(Math.min(1, Math.max(0, (y - 428) / 97)));
+    const gather = waist * (5 * Math.cos(6 * angle + y * .014) + 3 * Math.cos(11 * angle - y * .008));
+    let { cu, cv, A, B } = h;
+    if (waist < 1) {
+      const [side, front, back] = formProfile(y);
+      const depth = (front + back) * .5;
+      const center = (front - back) * .5;
+      cu *= waist;
+      cv = center + (cv - center) * waist;
+      A = side + 4 + (A - side - 4) * waist;
+      B = depth + 4 + (B - depth - 4) * waist;
+    }
+    return [cu + (A + lift + gather) * Math.cos(angle), y,
+      cv + (B + lift + gather) * Math.sin(angle)];
   }
+  // Measured around the garment, beginning at the uncovered side.
+  const neckline = [423, 389, 420, 442, 429, 397, 417, 398, 371, 346, 358, 397];
   addCloth((t, s) => {
-    const a = s * Math.PI * 2;
-    const facing = Math.sin(a);
-    const top = 420 + 23 * Math.max(0, facing) - 64 * Math.max(0, -facing) - 8 * Math.cos(2 * a);
-    const y = top + (548 - top) * t;
-    const fullness = 7 + 14 * Math.max(0, Math.sin(a)) * (.35 + .65 * Math.abs(Math.cos(a)));
-    return [...clothPoint(y, a, fullness), s, y, 0, 2, .49 * ease(Math.min(1, t * 8, (1 - t) * 5))];
-  }, 29, 80);
+    const a = s * Math.PI * 2, at = s * neckline.length;
+    const i = Math.floor(at) % neckline.length, f = ease(at - Math.floor(at));
+    const top = neckline[i] + (neckline[(i + 1) % neckline.length] - neckline[i]) * f;
+    const y = top + (560 - top) * t;
+    const fullness = 6 + 10 * Math.max(0, Math.sin(a)) * (.35 + .65 * Math.abs(Math.cos(a)));
+    const waist = ease(Math.max(0, (y - 490) / 70));
+    return [...clothPoint(y, a, fullness * (1 - waist)), s, y, y - top, 2,
+      1 - ease(Math.max(0, (y - 535) / 25))];
+  }, 38, 108);
   addCloth((t, s) => {
     const a = s * Math.PI * 2, y = 515 + 565 * t;
     return [...clothPoint(y, a, -1), s, y, 0, 3, .33 * ease(Math.min(1, t * 8, (1 - t) * 6))];
@@ -827,6 +739,13 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
     vec4 a=texture2D(sp,vec2((point.y+.5)/H,(row+.5)/${ROWS}.0));
     return vec2(dec(a.rg),dec(a.ba));
    }
+   float photoY(float row,float x){
+    if(abs(mat.w-2.)>.25)return mat.y;
+    float height=dec(texture2D(sp,vec2((clamp(x,0.,W-1.)+.5)/H,(${TR}.0+row+.5)/${ROWS}.0)).rg);
+    if(height<1.)return mat.y;
+    float edgeY=height+mat.z+2.;
+    return mix(edgeY,mat.y,smoothstep(37.,106.,mat.z));
+   }
    float frontDepth(vec2 center,vec2 radius,float c,float s){
     vec2 across=vec2(c,s),toward=vec2(-s,c);
     vec2 x=(point.x-dot(center,across))*across;
@@ -844,7 +763,15 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
      if(point.z<form+1.)discard;
     }
     vec4 textile;
-    if(mat.w<.5){
+    if(mat.w<-1.5){
+     vec4 a=texture2D(g0,vec2((349.+148.*mat.x)/W,mat.y/H));
+     vec4 b=texture2D(g1,vec2((552.+126.*mat.x)/W,mat.y/H));
+     vec4 d=texture2D(g2,vec2((696.+70.*mat.x)/W,(mat.y+22.)/H));
+     vec3 w=max(vec3(c,s,-c),vec3(0.))*vec3(a.a,b.a,d.a);
+     vec4 base=texture2D(g1,vec2((582.+48.*mat.x)/W,(mat.y+24.)/H));
+     float sum=dot(w,vec3(1.));
+     textile=mix(base,(a*w.x+b*w.y+d*w.z)/max(.001,sum),smoothstep(.02,.33,sum));
+    }else if(mat.w<.5){
      vec4 a=texture2D(g0,vec2((378.+105.*mat.x)/W,mat.y/H));
      vec4 b=texture2D(g2,vec2((662.+105.*mat.x)/W,mat.y/H));
      vec4 base=texture2D(g2,vec2((704.+20.*mat.x)/W,(336.+.22*(mat.y-263.))/H));
@@ -854,28 +781,35 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
      textile=mix(textile,side,crown*smoothstep(.5,.97,side.a)*.82);
     }else{
      vec2 span=mix(photoSpan(rA),photoSpan(rB),.5-.5*cos(PI*t));
-     if(point.x+FX<span.x+3. || point.x+FX>span.y-3.)discard;
+     if(abs(mat.w-2.)>.25 && (point.x+FX<span.x+3. || point.x+FX>span.y-3.))discard;
      vec4 a=texture2D(hl,vec2((point.y+.5)/H,.25)),b=texture2D(hl,vec2((point.y+.5)/H,.75));
      vec2 center=vec2(dec(a.rg)-2048.,dec(b.rg)-2048.),radius=max(vec2(dec(a.ba),dec(b.ba)),vec2(2.));
-     if(point.z<frontDepth(center,radius,c,s)-mix(0.,24.,step(1.5,mat.w)))discard;
+     if(abs(mat.w-2.)>.25 && point.z<frontDepth(center,radius,c,s)-mix(0.,24.,step(1.5,mat.w)))discard;
      vec2 world=vec2(point.x*c-point.z*s,point.x*s+point.z*c)-center;
      float u=clamp(world.x/radius.x,-1.,1.),v=clamp(world.y/radius.y,-1.,1.);
      vec2 f0=photoSpan(0.),f1=photoSpan(1.),f2=photoSpan(2.),f3=photoSpan(3.);
-     vec4 f=texture2D(g0,vec2(mix(f0.x,f0.y,.5+.47*u)/W,mat.y/H));
-     vec4 l=texture2D(g1,vec2(mix(f1.x,f1.y,.5+.47*v)/W,mat.y/H));
-     vec4 bck=texture2D(g2,vec2(mix(f2.x,f2.y,.5-.47*u)/W,mat.y/H));
-     vec4 r=texture2D(g3,vec2(mix(f3.x,f3.y,.5-.47*v)/W,mat.y/H));
+     float x0=mix(f0.x,f0.y,.5+.46*u),x1=mix(f1.x,f1.y,.5+.46*v);
+     float x2=mix(f2.x,f2.y,.5-.46*u),x3=mix(f3.x,f3.y,.5-.46*v);
+     vec4 f=texture2D(g0,vec2(x0/W,photoY(0.,x0)/H));
+     vec4 l=texture2D(g1,vec2(x1/W,photoY(1.,x1)/H));
+     vec4 bck=texture2D(g2,vec2(x2/W,photoY(2.,x2)/H));
+     vec4 r=texture2D(g3,vec2(x3/W,photoY(3.,x3)/H));
      vec4 w=max(vec4(v,-u,-v,u),0.)*vec4(f.a,l.a,bck.a,r.a);
      vec4 facing=max(vec4(cos(ang),sin(ang),-cos(ang),-sin(ang)),vec4(0.));
-     w*=.11+.89*facing;
-     textile=(f*w.x+l*w.y+bck*w.z+r*w.w)/max(.001,dot(w,vec4(1.)));
+     w*=w*(.15+.85*facing);
+     float sum=dot(w,vec4(1.));
+     textile=(f*w.x+l*w.y+bck*w.z+r*w.w)/max(.001,sum);
+     if(abs(mat.w-2.)<.25){
+      vec4 lining=texture2D(g2,vec2((452.+86.*clamp(.5+.5*u,0.,1.))/W,(416.+min(mat.z,123.))/H));
+      textile=vec4(mix(lining.rgb,textile.rgb,smoothstep(.04,.24,sum)),1.);
+     }
     }
     vec3 n=normalize(normalView);
     n*=sign(n.z);
     float light=.76+.34*max(dot(n,normalize(vec3(-.48,-.55,.69))),0.);
     light=mix(light,.89+.11*light,step(1.5,mat.w));
     float opacity=cov*mix(1.,smoothstep(.1,.65,textile.a),step(.5,mat.w));
-    float underside=mix(.87,1.,step(-.5,mat.w));
+    float underside=abs(mat.w+1.)<.25?.87:1.;
     gl_FragColor=vec4(textile.rgb*light*underside*opacity,opacity);
    }`;
   const clothPr = prog(clothVS, clothFS);
@@ -915,7 +849,9 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
   const enc = (arr, o, v) => { const q = Math.min(65535, Math.max(0, Math.round(v * 16))); arr[o] = q >> 8; arr[o + 1] = q & 255; };
   const sd = new Uint8Array(H * ROWS * 4);
   spans.forEach((s, r) => { for (let y = 0; y < H; y++) { const o = (r * H + y) * 4; enc(sd, o, s.L[y]); enc(sd, o + 2, s.R[y]); } });
-  tops.forEach((t, k) => { for (let x = 0; x < W; x++) { const o = ((TR + k) * H + x) * 4; enc(sd, o, t[x]); enc(sd, o + 2, t[x]); } });
+  fabricEdges.forEach((edge, k) => {
+    for (let x = 0; x < W; x++) enc(sd, ((TR + k) * H + x) * 4, edge[x]);
+  });
   const hd = new Uint8Array(H * 2 * 4);
   for (let y = 0; y < H; y++) { const h = hull(y); enc(hd, y * 4, h.cu + 2048); enc(hd, y * 4 + 2, h.A); enc(hd, (H + y) * 4, h.cv + 2048); enc(hd, (H + y) * 4 + 2, h.B); }
   const spT = tex(null, H, ROWS, sd), hlT = tex(null, H, 2, hd);
@@ -1094,13 +1030,21 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
 }
 
 /* dress-form profile measured from the four photographs: half-width, front depth, back depth every 10px from the neck down */
-function formProfile() {
+function formProfile(sampleY) {
   const Y0 = 140, D = 10;
   const A = [39.0, 39.4, 39.8, 40.2, 40.6, 51.2, 77.3, 102.2, 127.5, 151.5, 170.0, 179.7, 183.2, 184.7, 185.4, 185.8, 186.0, 186.0, 185.7, 185.2, 184.5, 183.7, 182.5, 180.7, 178.5, 176.2, 174.1, 172.2, 170.5, 168.8, 167.5, 166.8, 166.5, 166.1, 165.2, 163.1, 160.5, 157.8, 155.5, 153.8, 152.5, 151.3, 150.4, 150.0];
   const F = [39.0, 39.4, 39.8, 40.2, 40.6, 44.9, 48.4, 52.4, 56.6, 60.8, 65.0, 69.4, 74.0, 78.7, 83.2, 87.4, 91.2, 94.5, 97.2, 99.1, 100.5, 102.0, 104.0, 106.8, 110.2, 114.0, 118.0, 122.0, 125.9, 129.5, 132.8, 135.5, 137.7, 139.4, 140.5, 140.9, 140.8, 140.4, 139.8, 139.1, 138.4, 137.6, 137.0, 136.5];
   const B = [39.0, 39.4, 39.8, 40.2, 40.6, 51.6, 60.0, 69.6, 79.4, 88.4, 96.2, 102.7, 108.1, 112.8, 116.9, 120.6, 123.8, 126.7, 129.4, 131.8, 133.9, 136.0, 138.0, 140.0, 141.9, 143.7, 145.2, 146.5, 147.4, 148.0, 148.4, 148.5, 148.4, 148.0, 147.4, 146.5, 145.4, 144.3, 143.1, 142.1, 141.0, 140.1, 139.2, 138.6];
   const seg = (P, k) => { const p0 = P[Math.max(0, k - 1)], p1 = P[k], p2 = P[Math.min(P.length - 1, k + 1)], p3 = P[Math.min(P.length - 1, k + 2)];
     return [p1, 0.5 * (p2 - p0), 0.5 * (2 * p0 - 5 * p1 + 4 * p2 - p3), 0.5 * (-p0 + 3 * p1 - 3 * p2 + p3)].map(v => v.toFixed(3)); };
+  if (Number.isFinite(sampleY)) {
+    const row = Math.max(0, Math.min(A.length - 1.001, (sampleY - Y0) / D));
+    const k = Math.floor(row), t = row - k;
+    return [A, F, B].map(profile => {
+      const [a, b, c, d] = seg(profile, k).map(Number);
+      return a + t * (b + t * (c + t * d));
+    });
+  }
   let s = 'vec3 prof(float y){float k=clamp((y-' + Y0 + '.)/' + D + '.,0.,' + (A.length - 1.001) + '),t=fract(k);';
   for (let k = 0; k < A.length - 1; k++) {
     const a = seg(A, k), f = seg(F, k), b = seg(B, k);
