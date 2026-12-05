@@ -2792,7 +2792,7 @@ function buildHtml() {
 <title>${esc(C.name)} — Fashion Designer</title>
 <meta name="description" content="${esc(C.name)} — fashion designer. Womenswear, menswear, pattern making, illustration and draping.">
 <meta name="theme-color" content="#2b1219">
-<link rel="stylesheet" href="css/site.css">
+<link rel="stylesheet" href="css/site.css?v=${Date.now().toString(36)}">
 </head>
 <body>
 <nav class="nav" id="nav" aria-label="Main"></nav>
@@ -2805,7 +2805,7 @@ function buildHtml() {
   <button class="n" type="button" aria-label="Next">→</button>
 </div>
 <script id="content" type="application/json">${json}</script>
-<script src="js/app.js"></script>
+<script src="js/app.js?v=${Date.now().toString(36)}"></script>
 </body>
 </html>
 `;
