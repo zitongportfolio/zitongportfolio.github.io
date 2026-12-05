@@ -508,6 +508,8 @@ function turnVD(canvas, imgs, garm, opt = {}) {
     if (FORM && y >= 140 && y < F1) {
       const f = formProfile(y), w = y < F0 ? 1 : 1 - (y - F0) / (F1 - F0), e = w * w * (3 - 2 * w), big = 4000 * (1 - e);
       u0 = Math.max(u0, -(f[0] + M) - big); u1 = Math.min(u1, f[0] + M + big); v0 = Math.max(v0, -(f[2] + M) - big); v1 = Math.min(v1, f[1] + M + big);
+      /* the bust never falls in below the dress form's own front */
+      if (opt.fullFront) v1 = Math.max(v1, v1 + (f[1] + M - v1) * e);
       if (u1 - u0 < 4) { const c = (u0 + u1) / 2; u0 = c - 2; u1 = c + 2; } if (v1 - v0 < 4) { const c = (v0 + v1) / 2; v0 = c - 2; v1 = c + 2; }
     }
     /* with sleeves of their own, the body reaches just into each sleeve */
@@ -701,6 +703,7 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
   const n = imgs.length, m = low.length, W = imgs[0].naturalWidth, H = imgs[0].naturalHeight;
   if (n !== 4 || !garm || garm.length !== 4) return null;
   garm = dressBodiceMasks(imgs, garm);
+  const LOWER = !!opt.lowerOnly;   /* only the lace below the hem and the wax threads (the garment is drawn by another layer) */
   const registered = registerDressViews(imgs, garm, low, lowAng);
   if (registered) [imgs,garm,low] = registered;
   const all = imgs.concat(low, garm);
@@ -869,14 +872,14 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
    float hem=mix(hA,hB,t);
    // The bodice and shoulder use the common mesh pass. The ray shader
    // supplies only the form, the photographed cap, and the lower skirt.
-   vec4 col=dressForm(x,y);
-   if(y<165.){
+   vec4 col=${opt.noForm ? 'vec4(0.)' : 'dressForm(x,y)'};
+   if(${LOWER ? 'false' : 'true'}&&y<165.){
     vec2 q=vec2(x/W,y/H);
     vec4 a=capView(rA,q),b=capView(rB,q);
     vec4 cap=mix(vec4(a.rgb*a.a,a.a),vec4(b.rgb*b.a,b.a),e);
     col=over(cap,col);
    }
-   if(y>518.){
+   if(${LOWER ? 'false' : 'true'}&&y>518.){
     vec4 skirt=garment(x,y,1.);
     float alpha=skirt.a*smoothstep(518.,552.,y);
     col=over(vec4(skirt.rgb*alpha,alpha),col);
@@ -1370,9 +1373,9 @@ function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
     u('lag1', ph.lag1 || 0); u('lag2', ph.lag2 || 0); u('flare', ph.flare || 0); u('tm', tnow);
     gl.bindBuffer(gl.ARRAY_BUFFER, quad); const lp = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    drawCloth(angw, i0, i1, fr);
+    if (!LOWER) drawCloth(angw, i0, i1, fr);
   };
-  draw.physics = true; canvas.dataset.renderer = 'layers3d';
+  draw.physics = true; canvas.dataset.renderer = LOWER ? 'layers3d-lower' : 'layers3d';
   canvas.dataset.shoulderVertexCount = shoulderVertexCount;
   canvas.dataset.clothVertexCount = clothVertices.length / 11;
   return draw;
@@ -2229,8 +2232,7 @@ function startTurn(el, angles) {
       if(f===1)transition=null;
     } else if (!drag) {
       idle += dt;
-      /* the home dress slows as it passes each photographed angle, where it is exactly the photograph */
-      const near = Math.abs(a - Math.round(a)), dwell = gl && gl.photoAngles ? .22 + .78 * Math.min(1, near / .13) ** 2 : 1;
+      const dwell = 1;                                   /* an even turn, no slowing at the photographs */
       const speed = reduced.matches ? 0 : SPEED * dwell * Math.min(1, Math.max(0, idle - 1) / 1.2);
       a += (speed + vel) * dt;
       vel *= Math.exp(-5 * dt);
@@ -2261,7 +2263,36 @@ function startTurn(el, angles) {
       const li = await Promise.all(lower.src.map(loadImg)), gi = await Promise.all((lower.garment || []).map(loadImg));
       if (!el.isConnected) return;
       const gOk = gi.length && gi.every(Boolean) ? gi : null;
-      if (lower.strands && gOk && !/[?&]renderer=layers/.test(location.search)) { try { gl = turnVD(canvas, imgs, gOk); } catch (e) { console.warn(e); gl = null; } }
+      if (lower.strands && gOk && li.every(Boolean) && !/[?&]renderer=(layers|vd)/.test(location.search)) {
+        /* two layers: underneath, the lace below the hem and the simulated wax threads (the earlier renderer);
+           on top, the dress form, the shoulder drape and the garment projected from the four photographs
+           (exact at the photographed angles) */
+        try {
+          const under = document.createElement('canvas'); under.className = 'gl gl-under'; canvas.before(under);
+          const low = turnGL3(under, imgs, li, lower.angles, gOk, { lowerOnly: true, noForm: true });
+          /* the photographs with everything below the skirt taken out (the fringe, the lace below the hem and the
+             wrapped base come from the layer underneath) */
+          const cut = imgs.map((im, k) => {
+            const W = im.naturalWidth, H = im.naturalHeight, c = document.createElement('canvas'); c.width = W; c.height = H;
+            const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); const f = x.getImageData(0, 0, W, H);
+            const g2 = document.createElement('canvas'); g2.width = W; g2.height = H; const gx = g2.getContext('2d', { willReadFrequently: true }); gx.drawImage(gOk[k], 0, 0); const g = gx.getImageData(0, 0, W, H).data;
+            const bottom = new Float32Array(W).fill(-1); let minB = H;
+            for (let xx = 0; xx < W; xx++) for (let y = H - 1; y >= 0; y--) if (g[(y * W + xx) * 4 + 3] > 128) { bottom[xx] = y; break; }
+            for (let xx = 0; xx < W; xx++) if (bottom[xx] > H * .5) minB = Math.min(minB, bottom[xx]);
+            for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) {
+              const i = (y * W + xx) * 4, b = bottom[xx] > H * .5 ? bottom[xx] : minB;
+              if (y > b - 2) { const a = g[i + 3]; f.data[i] = g[i]; f.data[i + 1] = g[i + 1]; f.data[i + 2] = g[i + 2]; f.data[i + 3] = Math.min(f.data[i + 3], a); }
+            }
+            x.putImageData(f, 0, 0);
+            Object.defineProperty(c, 'naturalWidth', { value: W }); Object.defineProperty(c, 'naturalHeight', { value: H });
+            return c;
+          });
+          const top = turnVD(canvas, cut, gOk, { fringe: false, fullFront: true });
+          if (low && top) { gl = (f, ph) => { low(f, ph); top(f, ph); }; gl.physics = true; canvas.dataset.renderer = 'garment-over-layers'; }
+          else under.remove();
+        } catch (e) { console.warn(e); gl = null; el.querySelectorAll('canvas.gl-under').forEach(c => c.remove()); }
+      }
+      if (!gl && lower.strands && gOk && !/[?&]renderer=layers/.test(location.search)) { try { gl = turnVD(canvas, imgs, gOk); } catch (e) { console.warn(e); gl = null; } }
       if (!gl && li.every(Boolean) && lower.strands && gOk) { try { gl = turnGL3(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
       if (!gl && li.every(Boolean)) { try { gl = turnGL2(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
     }
