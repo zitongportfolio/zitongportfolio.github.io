@@ -394,6 +394,215 @@ function dressBodiceMasks(frames, garment) {
   });
 }
 
+/* ---------- Home dress: view-dependent projection of the four photographs ----------
+   Every screen pixel is cast onto a smooth per-row shell (an ellipse through the outermost
+   fabric, lace or wax seen in all four photographs) and coloured from the photographs that saw
+   that point most squarely. At a photographed angle the shell projects straight back into its own
+   photograph, so the picture there is the photograph itself, pixel for pixel; between photographs
+   each point takes its texture from the nearer, squarer view, which keeps lace, folds and fringe
+   sharp instead of cross-dissolving two pictures. Below the hem the wax and lace trail the turn. */
+function turnVD(canvas, imgs, garm) {
+  const gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false });
+  if (!gl || imgs.length !== 4) return null;
+  const W = imgs[0].naturalWidth, H = imgs[0].naturalHeight, FX = (W - 1) / 2, DIR = /[?&]dir=-1/.test(location.search) ? -1 : 1;
+  if (imgs.some(im => im.naturalWidth !== W || im.naturalHeight !== H)) return null;
+  const alphaOf = im => { const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); return x.getImageData(0, 0, W, H).data; };
+  /* hems: where the skirt ends in each photograph (the fringe hangs below) */
+  const alphas = imgs.map(alphaOf);
+  const hems = garm && garm.length === 4 ? garm.map(im => { const d = alphaOf(im), b = []; for (let x = Math.floor(W * .3); x < W * .7; x += 4) for (let y = H - 1; y > H * .55; y--) if (d[(y * W + x) * 4 + 3] > 200) { b.push(y); break; } b.sort((p, q) => p - q); return b.length ? b[b.length >> 1] : H * .76; }) : [H * .76, H * .76, H * .76, H * .76];
+  const hemRow = Math.round(Math.min(...hems) - 30);
+  /* solid extent of each row in each photograph (4th to 96th percentile of the opaque pixels), in shell coordinates:
+     u across the front (photographs 0 and 2), v across the side (1 and 3). The shell takes the middle of what the two
+     opposite photographs show; anything reaching beyond it lies on the fins. */
+  const ext = alphas.map((d, k) => {
+    const ax = k & 1, sg = (k < 2 ? 1 : -1) * (ax ? DIR : 1), lo = new Float32Array(H).fill(NaN), hi = new Float32Array(H).fill(NaN);
+    for (let y = 0; y < H; y++) {
+      const xs = []; const o = y * W * 4;
+      for (let x = 0; x < W; x++) if (d[o + x * 4 + 3] > 128) xs.push(x);
+      if (xs.length < 3) continue;
+      const l = sg * (xs[Math.floor(xs.length * .04)] - FX), r = sg * (xs[Math.ceil(xs.length * .96) - 1] - FX);
+      lo[y] = Math.min(l, r); hi[y] = Math.max(l, r);
+    }
+    return [lo, hi];
+  });
+  const both = (a, b, f) => { const o = new Float32Array(H); for (let y = 0; y < H; y++) o[y] = isFinite(a[y]) && isFinite(b[y]) ? f(a[y], b[y]) : isFinite(a[y]) ? a[y] : b[y]; return o; };
+  const smooth = (A, sg) => { const o = new Float32Array(H), r = Math.ceil(sg * 3); for (let y = 0; y < H; y++) { let s = 0, w = 0; for (let k = -r; k <= r; k++) { const q = y + k; if (q < 0 || q >= H || !isFinite(A[q])) continue; const g = Math.exp(-k * k / (2 * sg * sg)); s += A[q] * g; w += g; } o[y] = w ? s / w : NaN; } return o; };
+  const avg = (a, b) => (a + b) / 2;
+  const U0 = smooth(both(ext[0][0], ext[2][0], avg), 6), U1 = smooth(both(ext[0][1], ext[2][1], avg), 6);
+  const V0 = smooth(both(ext[1][0], ext[3][0], avg), 6), V1 = smooth(both(ext[1][1], ext[3][1], avg), 6);
+  /* the core shell: the neck and skirt from their outlines, the dress form (with the fitted bodice) also kept within
+     its measured profile, and below the hem the hem itself, from which the wax and lace hang */
+  const M = 6, F0 = 560, F1 = 680;
+  const core = new Float32Array(H * 5);
+  for (let y = 0; y < H; y++) {
+    const yy = Math.min(y, hemRow);
+    let u0 = U0[yy], u1 = U1[yy], v0 = V0[yy], v1 = V1[yy];
+    if (!(isFinite(u0) && isFinite(u1) && u1 - u0 > 4)) { u0 = -1; u1 = 1; }
+    if (!(isFinite(v0) && isFinite(v1) && v1 - v0 > 4)) { v0 = (u0 - u1) / 2; v1 = (u1 - u0) / 2; }
+    if (y >= 140 && y < F1) {
+      const f = formProfile(y), w = y < F0 ? 1 : 1 - (y - F0) / (F1 - F0), e = w * w * (3 - 2 * w), big = 4000 * (1 - e);
+      u0 = Math.max(u0, -(f[0] + M) - big); u1 = Math.min(u1, f[0] + M + big); v0 = Math.max(v0, -(f[2] + M) - big); v1 = Math.min(v1, f[1] + M + big);
+      if (u1 - u0 < 4) { const c = (u0 + u1) / 2; u0 = c - 2; u1 = c + 2; } if (v1 - v0 < 4) { const c = (v0 + v1) / 2; v0 = c - 2; v1 = c + 2; }
+    }
+    const cu = (u0 + u1) / 2, A = (u1 - u0) / 2, cv = Math.min(v1 - 1, Math.max(v0 + 1, 0)), Bf = v1 - cv, Bb = cv - v0;
+    core.set([cu, cv, A, Bf, Bb], y * 5);
+  }
+  /* the stand's base under the skirt, wrapped in plastic film: grey and dark, unlike the cream wax and lace.
+     It sits at the middle, so it gets its own small shell instead of being painted round the hem. */
+  const dark = (d, i) => d[i + 3] > 200 && d[i] + d[i + 1] + d[i + 2] < 300;
+  let PT = H;
+  alphas.forEach(d => { for (let y = hemRow; y < H; y++) { let n = 0; const o = y * W * 4; for (let x = Math.round(FX - 220); x < FX + 220; x++) if (dark(d, o + x * 4)) n++; if (n > 120) { PT = Math.min(PT, y); break; } } });
+  PT = Math.max(PT - 60, hemRow);
+  /* its extent: the dark base and film, 3rd to 97th percentile per row, in shell coordinates */
+  const pl = [new Float32Array(H).fill(1e9), new Float32Array(H).fill(-1e9), new Float32Array(H).fill(1e9), new Float32Array(H).fill(-1e9)];
+  alphas.forEach((d, k) => {
+    const ax = k & 1, sg = (k < 2 ? 1 : -1) * (ax ? DIR : 1);
+    for (let y = PT; y < H; y++) {
+      const xs = []; const o = y * W * 4; for (let x = 0; x < W; x++) if (dark(d, o + x * 4)) xs.push(x);
+      if (xs.length < 12) continue;
+      const l = sg * (xs[Math.floor(xs.length * .03)] - FX), r = sg * (xs[Math.ceil(xs.length * .97) - 1] - FX);
+      pl[2 * ax][y] = Math.min(pl[2 * ax][y], l, r); pl[2 * ax + 1][y] = Math.max(pl[2 * ax + 1][y], l, r);
+    }
+  });
+  const pile = new Float32Array(H * 4).fill(-1);
+  for (let y = PT; y < H; y++) {
+    let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+    for (let k = Math.max(PT, y - 60); k <= Math.min(H - 1, y + 60); k++) { a0 = Math.min(a0, pl[0][k]); a1 = Math.max(a1, pl[1][k]); b0 = Math.min(b0, pl[2][k]); b1 = Math.max(b1, pl[3][k]); }
+    if (a1 < a0 && b1 < b0) continue;
+    if (a1 < a0) { a0 = b0; a1 = b1; } if (b1 < b0) { b0 = a0; b1 = a1; }
+    pile.set([(a0 + a1) / 2, (a1 - a0) / 2 + 16, (b0 + b1) / 2, (b1 - b0) / 2 + 16], y * 4);
+  }
+  /* how far inside each photograph's outline a pixel is (a box-blurred opacity): near its own outline a photograph
+     hands over to the others, so its outline does not draw a line across the fabric between photographs */
+  const interior = new Uint8Array(W * H * 4), R = 9;
+  alphas.forEach((d, k) => {
+    const a = new Float32Array(W * H), b = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) a[i] = d[i * 4 + 3] > 128 ? 1 : 0;
+    for (let y = 0; y < H; y++) { let sum = 0; const o = y * W; for (let x = -R; x < W; x++) { if (x + R < W) sum += a[o + x + R]; if (x - R - 1 >= 0) sum -= a[o + x - R - 1]; if (x >= 0) b[o + x] = sum; } }
+    for (let x = 0; x < W; x++) { let sum = 0; for (let y = -R; y < H; y++) { if (y + R < H) sum += b[(y + R) * W + x]; if (y - R - 1 >= 0) sum -= b[(y - R - 1) * W + x]; if (y >= 0) interior[(y * W + x) * 4 + k] = Math.round(255 * sum / ((2 * R + 1) * (2 * R + 1))); } }
+  });
+  /* nothing in any photograph reaches further from the axis than this on a row, at any angle */
+  const reach = new Float32Array(H).fill(-1);
+  alphas.forEach(d => { for (let y = 0; y < H; y++) { const o = y * W * 4; let l = -1, r = -1; for (let x = 0; x < W; x++) if (d[o + x * 4 + 3] > 0) { l = x; break; } if (l < 0) continue; for (let x = W - 1; x >= l; x--) if (d[o + x * 4 + 3] > 0) { r = x; break; } reach[y] = Math.max(reach[y], FX - l, r - FX) + 2; } });
+  const enc = v => { const q = Math.max(0, Math.min(65535, Math.round((v + 2048) * 16))); return [q >> 8, q & 255]; };
+  const hl = new Uint8Array(H * 5 * 4);
+  for (let y = 0; y < H; y++) {
+    const [cu, cv, A, Bf, Bb] = core.subarray(y * 5, y * 5 + 5);
+    hl.set([...enc(cu), ...enc(A)], y * 4); hl.set([...enc(cv), ...enc(Bf)], (H + y) * 4); hl.set([...enc(Bb), ...enc(reach[y])], (2 * H + y) * 4);
+    const [pu, pa, pv, pb] = pile.subarray(y * 4, y * 4 + 4);
+    hl.set([...enc(pu), ...enc(pa)], (3 * H + y) * 4); hl.set([...enc(pv), ...enc(pb)], (4 * H + y) * 4);
+  }
+  const vs = 'attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}';
+  const fs = `precision highp float;varying vec2 uv;
+  uniform sampler2D p0,p1,p2,p3,hl,ib;uniform float ang,hem,lag1,lag2,flare,tm;
+  const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX.toFixed(1)},DIR=${DIR}.,PT=${PT}.;
+  float dec(vec2 v){return (v.x*255.*256.+v.y*255.)/16.;}
+  vec2 row(float y,float r){vec4 t=texture2D(hl,vec2((clamp(floor(y),0.,H-1.)+.5)/H,(r+.5)/5.));return vec2(dec(t.rg)-2048.,dec(t.ba)-2048.);}
+  vec4 photo(sampler2D T,vec2 q){return texture2D(T,q/vec2(W,H))*step(0.,q.x)*step(q.x,W);}
+  /* layer: 0 the dress (shell and fins), 1 the plastic-wrapped base. A photograph pixel of the other layer counts as empty here. */
+  vec4 pileS;bool hasPile;float gS;
+  bool isPile(vec4 c,float sx,float k){
+   if(!hasPile)return false;
+   float lo,hi;if(mod(k,2.)<.5){float sg=k<.5?1.:-1.;lo=sg>0.?pileS.x-pileS.y:-(pileS.x+pileS.y);hi=sg>0.?pileS.x+pileS.y:-(pileS.x-pileS.y);}
+   else{float sg=(k<1.5?1.:-1.)*DIR;lo=sg>0.?pileS.z-pileS.w:-(pileS.z+pileS.w);hi=sg>0.?pileS.z+pileS.w:-(pileS.z-pileS.w);}
+   if(sx<lo||sx>hi||c.a<.04)return false;
+   vec3 rgb=c.rgb/c.a*255.;return !(rgb.r-rgb.b>14.&&(rgb.r+rgb.g+rgb.b)/3.>120.);}
+  /* one photograph's view of a point P (shell coordinates); fin: 0 on a shell, 1 front/back fin, 2 side fin */
+  void take(sampler2D T,float k,vec2 P,vec2 n,float y,float th,float fin,float layer,out vec4 col,out float w){
+   col=vec4(0.);w=0.;
+   float tk=k*PI*.5*DIR,ck=cos(tk),sk=sin(tk);
+   float c=cos(th-tk);                                            /* how close the view is to this photograph */
+   if(c<=0.)return;
+   if(fin>0.){if(abs(fin-1.-mod(k,2.))>.5)return;w=pow(c,1.5);}  /* a fin is seen by the two photographs it faces */
+   else{float nz=dot(n,vec2(-sk,ck));if(nz<-.02)return;w=pow(c,1.5)*(pow(max(nz,0.),5.)+.0005);}
+   /* the base is loose film that was not in the same place in every photograph: it is shown where it was photographed and cross-fades */
+   float sx=layer>.5?gS:dot(P,vec2(ck,sk));vec2 q=vec2(FX+sx,y);col=photo(T,q);
+   if(isPile(col,sx,k)!=(layer>.5))col=vec4(0.);
+   float inner=dot(texture2D(ib,q/vec2(W,H)),vec4(k<.5?1.:0.,abs(k-1.)<.5?1.:0.,abs(k-2.)<.5?1.:0.,k>2.5?1.:0.));
+   w*=.03+.97*smoothstep(.45,.95,inner);}
+  /* colour is the weighted mean of what the photographs saw; coverage leans towards the more solid of the photographs
+     that matter, so an outline of one photograph does not cut a line through the other's fabric */
+  vec4 look(vec2 P,vec2 n,float y,float th,float fin,float layer){
+   vec4 c0,c1,c2,c3;float w0,w1,w2,w3;
+   take(p0,0.,P,n,y,th,fin,layer,c0,w0);take(p1,1.,P,n,y,th,fin,layer,c1,w1);take(p2,2.,P,n,y,th,fin,layer,c2,w2);take(p3,3.,P,n,y,th,fin,layer,c3,w3);
+   float ws=w0+w1+w2+w3;if(ws<=0.)return vec4(0.);
+   vec4 m=(w0*c0+w1*c1+w2*c2+w3*c3)/ws;
+   float wm=max(max(w0,w1),max(w2,w3))*.3;
+   float am=max(max(w0>=wm?c0.a:0.,w1>=wm?c1.a:0.),max(w2>=wm?c2.a:0.,w3>=wm?c3.a:0.));
+   float a=mix(m.a,am,.6);
+   return m.a>1e-4?vec4(m.rgb/m.a*a,a):vec4(0.);}
+  bool hitE(vec2 o,vec2 dv,vec2 c,vec2 r,out float t){vec2 inv=1./r,oo=(o-c)*inv,dd=dv*inv;
+   float qa=dot(dd,dd),qb=2.*dot(oo,dd),qc=dot(oo,oo)-1.,disc=qb*qb-4.*qa*qc;if(disc<0.)return false;t=(-qb+sqrt(disc))/(2.*qa);return true;}
+  float inside(vec2 P,vec2 c,float A,float Bf,float Bb){vec2 q=(P-c)/vec2(A,P.y>=c.y?Bf:Bb);return dot(q,q);}
+  void main(){float x=uv.x*W,y=uv.y*H;
+   vec2 r0=row(y,0.),r1=row(y,1.),r2=row(y,2.);
+   float cu=r0.x,A=r0.y,cv=r1.x,Bf=r1.y,Bb=r2.x;
+   if(abs(x-FX)>r2.y){gl_FragColor=vec4(0.);return;}
+   pileS=vec4(row(y,3.),row(y,4.));hasPile=y>=PT&&pileS.y>0.;
+   if(A<=0.){gl_FragColor=vec4(0.);return;}
+   vec2 C=vec2(cu,cv);
+   /* below the hem the wax and lace trail the turn a little, more the further they hang */
+   float d=clamp((y-hem)/380.,0.,1.3),p=pow(d,1.4);
+   float th=ang+mix(lag1,lag2,clamp(d,0.,1.))*p*.9;
+   vec2 a=vec2(cos(th),sin(th)),dv=vec2(-sin(th),cos(th));
+   float s=x-FX;vec2 o=s*a;gS=s;
+   /* surfaces along the ray: the shell, the front/back fin and the side fin (fins only outside the shell), and the base */
+   float tc=-1e9,tv=-1e9,tu=-1e9,tp=-1e9,t;vec2 Pc,nc,Pp;
+   if(hitE(o,dv,C,vec2(A,Bf),t)){vec2 q=o+t*dv;if(q.y>=cv){tc=t;Pc=q;}}
+   if(hitE(o,dv,C,vec2(A,Bb),t)){vec2 q=o+t*dv;if(q.y<cv&&t>tc){tc=t;Pc=q;}}
+   if(tc>-1e8)nc=normalize((Pc-C)/(Pc.y>=cv?vec2(A*A,Bf*Bf):vec2(A*A,Bb*Bb)));
+   if(abs(dv.y)>1e-3){t=(cv-o.y)/dv.y;if(inside(o+t*dv,C,A,Bf,Bb)>1.)tv=t;}
+   if(abs(dv.x)>1e-3){t=(cu-o.x)/dv.x;if(inside(o+t*dv,C,A,Bf,Bb)>1.)tu=t;}
+   if(hasPile&&hitE(o,dv,pileS.xz,pileS.yw,t)){tp=t;Pp=o+t*dv;}
+   vec4 col=vec4(0.);
+   for(int i=0;i<4;i++){
+    float best=-1e8,which=-1.;
+    if(tc>best){best=tc;which=0.;} if(tv>best){best=tv;which=1.;} if(tu>best){best=tu;which=2.;} if(tp>best){best=tp;which=3.;}
+    if(which<0.||col.a>.996)break;
+    vec4 c;
+    if(which<.5){c=look(Pc*(1.+.5*flare*p),nc,y,th,0.,0.);tc=-1e9;}
+    /* a fin in front of the shell that reaches only a little past it is the outline of one photograph, not a
+       part of the dress standing off it: it fades so the shell shows through */
+    else if(which<1.5){vec2 q=o+tv*dv;c=look(q,vec2(0.),y,th,1.,0.);if(tc>-1e8&&tv>tc)c*=smoothstep(6.,28.,abs(q.x-cu)-A);tv=-1e9;}
+    else if(which<2.5){vec2 q=o+tu*dv;c=look(q,vec2(0.),y,th,2.,0.);if(tc>-1e8&&tu>tc)c*=smoothstep(6.,28.,q.y>cv?q.y-cv-Bf:cv-q.y-Bb);tu=-1e9;}
+    else{c=look(Pp,normalize((Pp-pileS.xz)/(pileS.yw*pileS.yw)),y,th,0.,1.);tp=-1e9;}
+    col+=c*(1.-col.a);
+   }
+   gl_FragColor=col;}`;
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr);
+  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+  gl.useProgram(pr);
+  const U = k => gl.getUniformLocation(pr, k);
+  const tex = (src, w, h, data) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, data ? gl.NEAREST : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, data ? gl.NEAREST : gl.LINEAR);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !data);
+    if (data) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+    return t; };
+  const pT = imgs.map(im => tex(im)), hT = tex(null, H, 5, hl), iT = tex(null, W, H, interior);
+  ['p0', 'p1', 'p2', 'p3', 'hl', 'ib'].forEach((k, i) => gl.uniform1i(U(k), i));
+  const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const lp = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
+  const size = () => { const r = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2); const h = Math.min(H, Math.round(r.height * dpr)); const w = Math.round(h * W / H); if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } gl.viewport(0, 0, canvas.width, canvas.height); };
+  const draw = (f, ph = {}) => {
+    size();
+    const ff = ((f % 4) + 4) % 4, i0 = Math.floor(ff) % 4, i1 = (i0 + 1) % 4, e = .5 - .5 * Math.cos(Math.PI * (ff - Math.floor(ff)));
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.BLEND);
+    gl.useProgram(pr);
+    for (let k = 0; k < 4; k++) { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, pT[k]); }
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, hT);
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, iT);
+    const u = (k, v) => gl.uniform1f(U(k), v);
+    u('ang', ff * Math.PI / 2); u('hem', hems[i0] + (hems[i1] - hems[i0]) * e);
+    u('lag1', ph.lag1 || 0); u('lag2', ph.lag2 || 0); u('flare', ph.flare || 0); u('tm', ph.time || 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  };
+  draw.physics = true; draw.photoAngles = true; canvas.dataset.renderer = 'photo-projection';
+  return draw;
+}
+
 function turnGL3(canvas, imgs, low, lowAng, garm, opt = {}) {
   const gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: true });
   if (!gl) return null;
@@ -1928,7 +2137,9 @@ function startTurn(el, angles) {
       if(f===1)transition=null;
     } else if (!drag) {
       idle += dt;
-      const speed = reduced.matches ? 0 : SPEED * Math.min(1, Math.max(0, idle - 1) / 1.2);
+      /* the home dress slows as it passes each photographed angle, where it is exactly the photograph */
+      const near = Math.abs(a - Math.round(a)), dwell = gl && gl.photoAngles ? .22 + .78 * Math.min(1, near / .13) ** 2 : 1;
+      const speed = reduced.matches ? 0 : SPEED * dwell * Math.min(1, Math.max(0, idle - 1) / 1.2);
       a += (speed + vel) * dt;
       vel *= Math.exp(-5 * dt);
     }
@@ -1958,7 +2169,8 @@ function startTurn(el, angles) {
       const li = await Promise.all(lower.src.map(loadImg)), gi = await Promise.all((lower.garment || []).map(loadImg));
       if (!el.isConnected) return;
       const gOk = gi.length && gi.every(Boolean) ? gi : null;
-      if (li.every(Boolean) && lower.strands && gOk) { try { gl = turnGL3(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
+      if (lower.strands && gOk && !/[?&]renderer=layers/.test(location.search)) { try { gl = turnVD(canvas, imgs, gOk); } catch (e) { console.warn(e); gl = null; } }
+      if (!gl && li.every(Boolean) && lower.strands && gOk) { try { gl = turnGL3(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
       if (!gl && li.every(Boolean)) { try { gl = turnGL2(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
     }
     if (studio) { try { gl = suitGL(canvas, imgs); } catch (err) { console.warn(err); } }
