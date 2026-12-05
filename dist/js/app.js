@@ -430,9 +430,17 @@ function turnVD(canvas, imgs, garm, opt = {}) {
   /* the photographs were not all taken from the same distance: landmarks (top, and e.g. jacket hem and skirt hem) bring
      them to one common height scale (canonical rows) for the shell; the picture itself follows the landmarks of the
      nearest photographs, so at a photographed angle it is exactly that photograph and in between it glides */
-  const kn = imgs.map((im, k) => (opt.marks ? opt.marks(alphas[k], W, H) : [0, H / 2, H - 1]));
-  const knC = [0, 1, 2].map(i => kn.reduce((t, m) => t + m[i], 0) / 4);
-  const sc = kn.map(m => ((m[1] - m[0]) + (m[2] - m[0])) / ((knC[1] - knC[0]) + (knC[2] - knC[0])));
+  let kn = imgs.map((im, k) => (opt.marks ? opt.marks(alphas[k], W, H) : [0, H / 2, H - 1]));
+  let knC = [0, 1, 2].map(i => kn.reduce((t, m) => t + m[i], 0) / 4);
+  let sc = kn.map(m => ((m[1] - m[0]) + (m[2] - m[0])) / ((knC[1] - knC[0]) + (knC[2] - knC[0])));
+  /* one fixed scale for every angle (no breathing between photographs): each photograph is brought, as a whole and
+     without changing its own proportions, to the scale of the front photograph */
+  if (opt.marks && opt.fixedScale) {
+    const m0 = kn[0], d0 = (m0[1] - m0[0]) + (m0[2] - m0[0]);
+    sc = kn.map(m => ((m[1] - m[0]) + (m[2] - m[0])) / d0);
+    kn = kn.map((m, k) => [m[0], m[0] + sc[k] * (m0[1] - m0[0]), m[0] + sc[k] * (m0[2] - m0[0])]);
+    knC = m0.slice();
+  }
   canvas.dataset.marks = JSON.stringify({ kn, sc: sc.map(v => +v.toFixed(3)) });
   const warp = (y, F, T) => y < F[0] ? T[0] + (y - F[0]) : y < F[1] ? T[0] + (y - F[0]) * (T[1] - T[0]) / (F[1] - F[0]) : y < F[2] ? T[1] + (y - F[1]) * (T[2] - T[1]) / (F[2] - F[1]) : T[2] + (y - F[2]) * (T[2] - T[1]) / (F[2] - F[1]);
   /* a per-row quantity measured in photograph k (photograph pixels), resampled onto canonical rows and scale */
@@ -454,13 +462,16 @@ function turnVD(canvas, imgs, garm, opt = {}) {
   const both = (a, b, f) => { const o = new Float32Array(H); for (let y = 0; y < H; y++) o[y] = isFinite(a[y]) && isFinite(b[y]) ? f(a[y], b[y]) : isFinite(a[y]) ? a[y] : b[y]; return o; };
   const smooth = (A, sg) => { const o = new Float32Array(H), r = Math.ceil(sg * 3); for (let y = 0; y < H; y++) { let s = 0, w = 0; for (let k = -r; k <= r; k++) { const q = y + k; if (q < 0 || q >= H || !isFinite(A[q])) continue; const g = Math.exp(-k * k / (2 * sg * sg)); s += A[q] * g; w += g; } o[y] = w ? s / w : NaN; } return o; };
   const avg = (a, b) => (a + b) / 2, lo2 = UNION ? Math.min : avg, hi2 = UNION ? Math.max : avg;
-  const U0 = smooth(both(ext[0][0], ext[2][0], lo2), 6), U1 = smooth(both(ext[0][1], ext[2][1], hi2), 6);
-  let V0 = smooth(both(ext[1][0], ext[3][0], lo2), 6), V1 = smooth(both(ext[1][1], ext[3][1], hi2), 6);
+  /* the skirt of the tailoring is a smooth satin bell: its shell is kept calm from the jacket hem down */
+  const sm2 = A => { if (!opt.marks) return smooth(A, 6); const a = smooth(A, 6), b = smooth(A, 18), o = new Float32Array(H);
+    for (let y = 0; y < H; y++) { const t = Math.min(1, Math.max(0, (y - knC[1] - 10) / 60)); o[y] = isFinite(b[y]) && isFinite(a[y]) ? a[y] + (b[y] - a[y]) * t : a[y]; } return o; };
+  const U0 = sm2(both(ext[0][0], ext[2][0], lo2)), U1 = sm2(both(ext[0][1], ext[2][1], hi2));
+  let V0 = sm2(both(ext[1][0], ext[3][0], lo2)), V1 = sm2(both(ext[1][1], ext[3][1], hi2));
   /* front and back depth of the shell exchanged (the tailoring form: its front and back volume were the wrong way round) */
   if (opt.swapDepth) { const a = V0.map(v => -v), b = V1.map(v => -v); V0 = b; V1 = a; }
   /* arms: where the front and back photographs show a sleeve apart from the body (three runs across a row), the
      sleeve is a round tube of its own; up to the shoulder it is carried on at the same width */
-  const armL = [new Float32Array(H).fill(NaN), new Float32Array(H).fill(NaN)], armR = [new Float32Array(H).fill(NaN), new Float32Array(H).fill(NaN)];
+  const armL = [new Float32Array(H).fill(NaN), new Float32Array(H).fill(NaN)], armR = [new Float32Array(H).fill(NaN), new Float32Array(H).fill(NaN)], armHead = new Float32Array(H).fill(1);
   if (opt.arms) {
     const per = [0, 2].map(k => {
       const d = alphas[k], sg = k < 2 ? 1 : -1, lc = new Float32Array(H).fill(NaN), lr = new Float32Array(H).fill(NaN), rc = new Float32Array(H).fill(NaN), rr = new Float32Array(H).fill(NaN);
@@ -493,7 +504,25 @@ function turnVD(canvas, imgs, garm, opt = {}) {
         if (isFinite(U0[y])) { lc = Math.max(lc, U0[y] + rL); rc = Math.min(rc, U1[y] - rR); }
         armL[0][y] = lc; armL[1][y] = rL; armR[0][y] = rc; armR[1][y] = rR;
       }
+      /* below the last row where a sleeve stands apart, it carries on straight down for as long as the outline
+         still reaches out to it (the cuff lying against the jacket) */
+      for (const [A, side, r] of [[armL, -1, rL], [armR, 1, rR]]) {
+        const c = A[0][y1];
+        let y = y1 + 1; const stop = Math.min(H, y1 + 160, opt.marks ? Math.round(knC[1]) - 20 : H);
+        for (; y < stop; y++) {
+          const edge = side < 0 ? U0[y] : U1[y]; if (!isFinite(edge)) break;
+          if (side < 0 ? edge > c : edge < c) break;
+          A[0][y] = c; A[1][y] = r;
+        }
+        /* and a little further: the side photographs show the cuff ending lower than the front does */
+        for (let e = y; e < Math.min(stop, y + 26); e++) { A[0][e] = c; A[1][e] = r; }
+      }
       for (const A of [armL[0], armR[0]]) { const sm = smooth(A, 6); for (let y = 0; y < H; y++) if (isFinite(A[y])) A[y] = sm[y]; }
+      /* the sleeve head: over the first rows below the shoulder the sleeve swells out of the body like a sleeve cap */
+      const T = Math.min(90, Math.max(30, (y0 - shoulder) * .45));
+      for (let y = shoulder; y < shoulder + T && y < H; y++) { const q = 1 - (y - shoulder) / T; armHead[y] = Math.sqrt(Math.max(0, 1 - q * q)); }
+      const span = A => { let a = -1, b = -1; for (let y = 0; y < H; y++) if (isFinite(A[y])) { if (a < 0) a = y; b = y; } return [a, b]; };
+      canvas.dataset.arms = JSON.stringify({ shoulder, y0, y1, L: span(armL[0]), R: span(armR[0]), rL: +rL.toFixed(1), rR: +rR.toFixed(1) });
     }
   }
   /* the core shell: the neck and skirt from their outlines, the dress form (with the fitted bodice) also kept within
@@ -513,7 +542,11 @@ function turnVD(canvas, imgs, garm, opt = {}) {
       if (u1 - u0 < 4) { const c = (u0 + u1) / 2; u0 = c - 2; u1 = c + 2; } if (v1 - v0 < 4) { const c = (v0 + v1) / 2; v0 = c - 2; v1 = c + 2; }
     }
     /* with sleeves of their own, the body reaches just into each sleeve */
-    if (isFinite(armL[0][y])) { u0 = Math.max(u0, armL[0][y] + armL[1][y] * .4); u1 = Math.min(u1, armR[0][y] - armR[1][y] * .4); if (u1 - u0 < 8) { const c = (u0 + u1) / 2; u0 = c - 4; u1 = c + 4; } }
+    /* the body gives way to each sleeve only below the sleeve head */
+    const give = Math.max(0, Math.min(1, (armHead[y] - .55) / .4));
+    if (isFinite(armL[0][y])) u0 = Math.max(u0, u0 + (armL[0][y] + armL[1][y] * .4 - u0) * give);
+    if (isFinite(armR[0][y])) u1 = Math.min(u1, u1 + (armR[0][y] - armR[1][y] * .4 - u1) * give);
+    if (u1 - u0 < 8) { const c = (u0 + u1) / 2; u0 = c - 4; u1 = c + 4; }
     const cu = (u0 + u1) / 2, A = (u1 - u0) / 2, cv = Math.min(v1 - 1, Math.max(v0 + 1, 0)), Bf = v1 - cv, Bb = cv - v0;
     core.set([cu, cv, A, Bf, Bb], y * 5);
   }
@@ -564,13 +597,13 @@ function turnVD(canvas, imgs, garm, opt = {}) {
     hl.set([...enc(cu), ...enc(A)], y * 4); hl.set([...enc(cv), ...enc(Bf)], (H + y) * 4); hl.set([...enc(Bb), ...enc(reach[y])], (2 * H + y) * 4);
     const [pu, pa, pv, pb] = pile.subarray(y * 4, y * 4 + 4);
     hl.set([...enc(pu), ...enc(pa)], (3 * H + y) * 4); hl.set([...enc(pv), ...enc(pb)], (4 * H + y) * 4);
-    const al = isFinite(armL[0][y]), cvA = core[y * 5 + 1];
-    hl.set([...enc(al ? armL[0][y] : 0), ...enc(al ? armL[1][y] : -1)], (5 * H + y) * 4); hl.set([...enc(al ? armR[0][y] : 0), ...enc(al ? armR[1][y] : -1)], (6 * H + y) * 4); hl.set([...enc(cvA), ...enc(cvA)], (7 * H + y) * 4);
+    const al = isFinite(armL[0][y]), ar = isFinite(armR[0][y]), cvA = core[y * 5 + 1];
+    hl.set([...enc(al ? armL[0][y] : 0), ...enc(al ? armL[1][y] : -1)], (5 * H + y) * 4); hl.set([...enc(ar ? armR[0][y] : 0), ...enc(ar ? armR[1][y] : -1)], (6 * H + y) * 4); hl.set([...enc(armHead[y]), ...enc(cvA)], (7 * H + y) * 4);
   }
   const vs = 'attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}';
   const fs = `precision highp float;varying vec2 uv;
   uniform sampler2D p0,p1,p2,p3,hl,ib;uniform float ang,hem,lag1,lag2,flare,tm,SV;uniform vec3 K0,K1,K2,K3,KC,KV;uniform vec4 SC;
-  const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX.toFixed(1)},DIR=${DIR}.,PT=${PT}.;
+  const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX.toFixed(1)},DIR=${DIR}.,PT=${PT}.,XF=${opt.crossfade ? 1 : 0}.,FINS=${opt.fins === false ? 0 : 1}.,ARMC=${opt.armV ? opt.armV[0].toFixed(1) : '-9999.'},ARMR=${opt.armV ? opt.armV[1].toFixed(1) : '0.'};
   float dec(vec2 v){return (v.x*255.*256.+v.y*255.)/16.;}
   vec2 row(float y,float r){vec4 t=texture2D(hl,vec2((clamp(floor(y),0.,H-1.)+.5)/H,(r+.5)/8.));return vec2(dec(t.rg)-2048.,dec(t.ba)-2048.);}
   float warp(float y,vec3 F,vec3 T){return y<F.x?T.x+(y-F.x):y<F.y?T.x+(y-F.x)*(T.y-T.x)/(F.y-F.x):y<F.z?T.y+(y-F.y)*(T.z-T.y)/(F.z-F.y):T.z+(y-F.z)*(T.z-T.y)/(F.z-F.y);}
@@ -586,22 +619,30 @@ function turnVD(canvas, imgs, garm, opt = {}) {
    if(sx<lo||sx>hi||c.a<.04)return false;
    vec3 rgb=c.rgb/c.a*255.;return !(rgb.r-rgb.b>14.&&(rgb.r+rgb.g+rgb.b)/3.>120.);}
   vec4 armS,gTo;float gCv;
+  /* a sleeve: across the front its width from the front and back photographs; front to back its depth and place from the side photographs */
+  vec2 armC(float u){return vec2(u,ARMC>-9000.?ARMC:gCv);}
+  float gHd=1.;
+  vec2 armR(float r){return vec2(r,ARMR>0.?ARMR*gHd:r);}
   /* does the body or a sleeve stand between P and a photograph (direction dk)? Only where there are sleeves. */
   bool through(vec2 o,vec2 d,vec2 c,vec2 r){vec2 inv=1./r,oo=(o-c)*inv,dd=d*inv;float qa=dot(dd,dd),qb=2.*dot(oo,dd),qc=dot(oo,oo)-1.,disc=qb*qb-4.*qa*qc;
    return disc>0.&&(-qb+sqrt(disc))/(2.*qa)>0.&&qc>0.;}
   bool blocked(vec2 P,vec2 dk){if(armS.y<=1.&&armS.w<=1.)return false;vec2 o=P+dk*3.;
    if(through(o,dk,gTo.xy,gTo.zw))return true;
-   if(armS.y>1.&&through(o,dk,vec2(armS.x,gCv),vec2(armS.y)))return true;
-   if(armS.w>1.&&through(o,dk,vec2(armS.z,gCv),vec2(armS.w)))return true;return false;}
+   if(armS.y>1.&&through(o,dk,armC(armS.x),armR(armS.y)))return true;
+   if(armS.w>1.&&through(o,dk,armC(armS.z),armR(armS.w)))return true;return false;}
   /* one photograph's view of a point P (shell coordinates); fin: 0 on a shell, 1 front/back fin, 2 side fin */
   void take(sampler2D T,float k,vec2 P,vec2 n,float y,float th,float fin,float layer,out vec4 col,out float w){
    col=vec4(0.);w=0.;
    float tk=k*PI*.5*DIR,ck=cos(tk),sk=sin(tk);
    float c=cos(th-tk);                                            /* how close the view is to this photograph */
-   if(c<=0.)return;
-   if(fin>0.){if(abs(fin-1.-mod(k,2.))>.5)return;w=pow(c,1.5);}  /* a fin is seen by the two photographs it faces */
-   else{float nz=dot(n,vec2(-sk,ck));if(nz<-.02)return;if(c<.999&&blocked(P,vec2(-sk,ck)))return;w=pow(c,1.5)*(pow(max(nz,0.),5.)+.0005);}
-   /* the base is loose film that was not in the same place in every photograph: it is shown where it was photographed and cross-fades */
+   if(layer>.5){if(k>.5)return;w=1.;}             /* the stand and its base stay still, as in the front photograph */
+   else{
+    if(c<=0.)return;
+    if(fin>0.){if(abs(fin-1.-mod(k,2.))>.5)return;w=XF>0.?c*c:pow(c,1.5);}  /* a fin is seen by the two photographs it faces */
+    else{float nz=dot(n,vec2(-sk,ck));if(nz<-.02)return;if(c<.999&&blocked(P,vec2(-sk,ck)))return;
+     /* crossfade: each of the two nearest photographs paints everything it sees, and the two pictures dissolve as the view turns */
+     w=XF>0.?c*c*(.02+smoothstep(-.02,.25,nz)):pow(c,1.5)*(pow(max(nz,0.),5.)+.0005);}
+   }
    float sx=layer>.5?gS:dot(P,vec2(ck,sk));vec2 q=vec2(FX+scl(k)*sx,warp(y,KC,knot(k)));col=photo(T,q);
    if(isPile(col,sx,k)!=(layer>.5))col=vec4(0.);
    float inner=dot(texture2D(ib,q/vec2(W,H)),vec4(k<.5?1.:0.,abs(k-1.)<.5?1.:0.,abs(k-2.)<.5?1.:0.,k>2.5?1.:0.));
@@ -620,7 +661,7 @@ function turnVD(canvas, imgs, garm, opt = {}) {
   bool hitE(vec2 o,vec2 dv,vec2 c,vec2 r,out float t){vec2 inv=1./r,oo=(o-c)*inv,dd=dv*inv;
    float qa=dot(dd,dd),qb=2.*dot(oo,dd),qc=dot(oo,oo)-1.,disc=qb*qb-4.*qa*qc;if(disc<0.)return false;t=(-qb+sqrt(disc))/(2.*qa);return true;}
   float inside(vec2 P,vec2 c,float A,float Bf,float Bb){vec2 q=(P-c)/vec2(A,P.y>=c.y?Bf:Bb);float e=dot(q,q);
-   if(armS.y>1.)e=min(e,dot(P-vec2(armS.x,c.y),P-vec2(armS.x,c.y))/(armS.y*armS.y));if(armS.w>1.)e=min(e,dot(P-vec2(armS.z,c.y),P-vec2(armS.z,c.y))/(armS.w*armS.w));return e;}
+   if(armS.y>1.){vec2 q2=(P-armC(armS.x))/armR(armS.y);e=min(e,dot(q2,q2));}if(armS.w>1.){vec2 q2=(P-armC(armS.z))/armR(armS.w);e=min(e,dot(q2,q2));}return e;}
   void main(){float x=uv.x*W,y=warp(uv.y*H,KV,KC),s=(x-FX)/SV;
    vec2 r0=row(y,0.),r1=row(y,1.),r2=row(y,2.);
    float cu=r0.x,A=r0.y,cv=r1.x,Bf=r1.y,Bb=r2.x;
@@ -639,11 +680,11 @@ function turnVD(canvas, imgs, garm, opt = {}) {
    if(hitE(o,dv,C,vec2(A,Bb),t)){vec2 q=o+t*dv;if(q.y<cv&&t>tc){tc=t;Pc=q;}}
    if(tc>-1e8)nc=normalize((Pc-C)/(Pc.y>=cv?vec2(A*A,Bf*Bf):vec2(A*A,Bb*Bb)));
    /* sleeves: round tubes beside the body */
-   vec2 aL=row(y,5.),aR=row(y,6.),av=row(y,7.);armS=vec4(aL,aR);gCv=cv;gTo=vec4(cu,cv,A,.5*(Bf+Bb));vec2 CL=vec2(aL.x,av.x),CR=vec2(aR.x,av.y);
-   if(aL.y>1.&&hitE(o,dv,CL,vec2(aL.y),t)&&t>tc){tc=t;Pc=o+t*dv;nc=normalize(Pc-CL);}
-   if(aR.y>1.&&hitE(o,dv,CR,vec2(aR.y),t)&&t>tc){tc=t;Pc=o+t*dv;nc=normalize(Pc-CR);}
-   if(abs(dv.y)>1e-3){t=(cv-o.y)/dv.y;if(inside(o+t*dv,C,A,Bf,Bb)>1.)tv=t;}
-   if(abs(dv.x)>1e-3){t=(cu-o.x)/dv.x;if(inside(o+t*dv,C,A,Bf,Bb)>1.)tu=t;}
+   vec2 aL=row(y,5.),aR=row(y,6.);float hd=row(y,7.).x;aL.y*=hd;aR.y*=hd;gHd=hd;armS=vec4(aL,aR);gCv=cv;gTo=vec4(cu,cv,A,.5*(Bf+Bb));vec2 CL=armC(aL.x),CR=armC(aR.x),RL=armR(aL.y),RR=armR(aR.y);
+   if(aL.y>1.&&hitE(o,dv,CL,RL,t)&&t>tc){tc=t;Pc=o+t*dv;nc=normalize((Pc-CL)/(RL*RL));}
+   if(aR.y>1.&&hitE(o,dv,CR,RR,t)&&t>tc){tc=t;Pc=o+t*dv;nc=normalize((Pc-CR)/(RR*RR));}
+   if(FINS>0.&&abs(dv.y)>1e-3){t=(cv-o.y)/dv.y;if(inside(o+t*dv,C,A,Bf,Bb)>1.)tv=t;}
+   if(FINS>0.&&abs(dv.x)>1e-3){t=(cu-o.x)/dv.x;if(inside(o+t*dv,C,A,Bf,Bb)>1.)tu=t;}
    if(hasPile&&hitE(o,dv,pileS.xz,pileS.yw,t)){tp=t;Pp=o+t*dv;}
    vec4 col=vec4(0.);
    for(int i=0;i<4;i++){
@@ -686,9 +727,9 @@ function turnVD(canvas, imgs, garm, opt = {}) {
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, iT);
     const u = (k, v) => gl.uniform1f(U(k), v);
     u('ang', DIR * ff * Math.PI / 2); u('hem', FRINGE ? hems[i0] + (hems[i1] - hems[i0]) * e : 1e5);
-    const kv = [0, 1, 2].map(i => kn[i0][i] + (kn[i1][i] - kn[i0][i]) * e);
+    const kv = opt.fixedScale ? knC : [0, 1, 2].map(i => kn[i0][i] + (kn[i1][i] - kn[i0][i]) * e);
     [kn[0], kn[1], kn[2], kn[3], knC, kv].forEach((m, i) => gl.uniform3f(U(['K0', 'K1', 'K2', 'K3', 'KC', 'KV'][i]), m[0], m[1], m[2]));
-    gl.uniform4f(U('SC'), sc[0], sc[1], sc[2], sc[3]); u('SV', sc[i0] + (sc[i1] - sc[i0]) * e);
+    gl.uniform4f(U('SC'), sc[0], sc[1], sc[2], sc[3]); u('SV', opt.fixedScale ? 1 : sc[i0] + (sc[i1] - sc[i0]) * e);
     u('lag1', ph.lag1 || 0); u('lag2', ph.lag2 || 0); u('flare', ph.flare || 0); u('tm', ph.time || 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -2296,7 +2337,7 @@ function startTurn(el, angles) {
       if (!gl && li.every(Boolean) && lower.strands && gOk) { try { gl = turnGL3(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
       if (!gl && li.every(Boolean)) { try { gl = turnGL2(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
     }
-    if (studio && !/[?&]renderer=suit/.test(location.search)) { try { gl = turnVD(canvas, imgs, null, { form: false, fringe: false, dir: -1, marks: suitMarks, union: true, arms: true, swapDepth: true }); } catch (err) { console.warn(err); gl = null; } }
+    if (studio && !/[?&]renderer=suit/.test(location.search)) { try { gl = turnVD(canvas, imgs, null, { form: false, fringe: false, dir: -1, marks: suitMarks, union: true, arms: true, swapDepth: true, fixedScale: true, armV: [40, 80], crossfade: true }); } catch (err) { console.warn(err); gl = null; } }
     if (studio && !gl) { try { gl = suitGL(canvas, imgs); } catch (err) { console.warn(err); } }
     if (!gl) { try { gl = turnGL(canvas, imgs, bases, el.hasAttribute('data-nostand')); } catch (e) { gl = null; } }
     if (gl) { el.classList.add('gl-on'); draw(); }
