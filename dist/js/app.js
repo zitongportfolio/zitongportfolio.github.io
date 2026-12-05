@@ -1389,38 +1389,55 @@ function suitGL(canvas, photos) {
     for (let y = 120; y < H; y++) { const ea = ext[a][y], eb = ext[b][y]; if (!ea || !eb) continue; d[y] = (((ea[0] + ea[1]) / 2 - FX) - (FX - (eb[0] + eb[1]) / 2)) / 2; }
     const g = fill(gauss(d, 40)); for (let y = 0; y < H; y++) { const v = Math.max(-30, Math.min(30, g[y])); off[a][y] = v; off[b][y] = -v; } }
   /* sleeves: rows where the front and back photographs show three runs (sleeve, body, sleeve) */
-  const arm = [0, 1].map(() => ({ u: NaNs(), r: NaNs() }));
+  /* each sleeve measured three ways: from the front photograph, from the back one, and what both agree on.
+     Front and back were not shot from exactly opposite places, so near each of them the sleeve takes that photograph's own width */
+  const mkArm = () => [0, 1].map(() => ({ u: NaNs(), r: NaNs(), lo: NaNs(), hi: NaNs() }));
+  const arm = mkArm(), armF = mkArm(), armB = mkArm();
   const bodyU = [NaNs(), NaNs()];   /* body half-widths +u, -u where the sleeves hang free */
   /* a sleeve is a narrow run at the outer edge of a row, apart from the body run */
   const sideRun = (r, right) => { if (r.length < 2) return null; const o = right ? r[r.length - 1] : r[0], n = right ? r[r.length - 2] : r[1];
     return o[1] - o[0] < 140 && (right ? o[0] - n[1] : n[0] - o[1]) > 2 ? { arm: o, body: right ? n[1] : n[0] } : null; };
+  const setArm = (A, y, lo, hi) => { A.u[y] = (lo + hi) / 2; A.r[y] = (hi - lo) / 2; A.lo[y] = lo; A.hi[y] = hi; };
   for (let y = 200; y < 820; y++) {   /* between shoulder and jacket hem: the stand's legs below are not sleeves */
     const f = runs[0][y], b = runs[2][y], of = off[0][y], ob = off[2][y];
     /* +u sleeve: right run in the front photograph (x = FX + u), left run in the back photograph (x = FX - u) */
     const fp = sideRun(f, true), bp = sideRun(b, false), fm = sideRun(f, false), bm = sideRun(b, true);
-    const cand = [[fp, bp, 0, 1], [fm, bm, 1, -1]];
-    for (const [fa, ba, s, sg] of cand) {
-      const us = [], rs = [], bs = [];
-      if (fa) { const a0 = fa.arm[0] - of - FX, a1 = fa.arm[1] - of - FX; us.push((a0 + a1) / 2); rs.push((a1 - a0) / 2); bs.push(sg * (fa.body - of - FX)); }
-      if (ba) { const a0 = FX - (ba.arm[1] - ob), a1 = FX - (ba.arm[0] - ob); us.push((a0 + a1) / 2); rs.push((a1 - a0) / 2); bs.push(sg * (FX - (ba.body - ob))); }
-      if (!us.length) continue;
-      arm[s].u[y] = us.reduce((a, v) => a + v) / us.length; arm[s].r[y] = rs.reduce((a, v) => a + v) / rs.length;
+    for (const [fa, ba, s, sg] of [[fp, bp, 0, 1], [fm, bm, 1, -1]]) {
+      let lo = -1e9, hi = 1e9; const bs = [];
+      if (fa) { const l = fa.arm[0] - of - FX, h = fa.arm[1] - of - FX; lo = Math.max(lo, l); hi = Math.min(hi, h); bs.push(sg * (fa.body - of - FX)); if (h - l >= 16) setArm(armF[s], y, l, h); }
+      if (ba) { const l = FX - (ba.arm[1] - ob), h = FX - (ba.arm[0] - ob); lo = Math.max(lo, l); hi = Math.min(hi, h); bs.push(sg * (FX - (ba.body - ob))); if (h - l >= 16) setArm(armB[s], y, l, h); }
+      if (!bs.length) continue;
+      if (hi - lo >= 16) setArm(arm[s], y, lo, hi);
       bodyU[s][y] = Math.min(...bs) - 3;   /* the body stops short of the gap under the sleeve */
     }
   }
   const armRows = arm.map(A => { const ys = []; for (let y = 0; y < H; y++) if (!isNaN(A.u[y])) ys.push(y); return ys; });
   const y0 = Math.min(...armRows.map(r => { const c = r.filter(y => y > 300); return c.length ? c[0] : r[0]; })), y1s = armRows.map(r => r[r.length - 1]);
   const shoulder = (() => { for (let y = 100; y < H; y++) { const e = ext[0][y]; if (e && e[1] - e[0] > 0.8 * (ext[0][y0][1] - ext[0][y0][0])) return y; } return y0 - 150; })();
-  /* above the armpit the sleeve cap hangs from the shoulder edge with the radius it has at the armpit */
-  arm.forEach((A, s) => { const ya = armRows[s].find(y => y > 300 && !isNaN(A.u[y])) || y0, r0 = A.r[ya], u0 = A.u[ya];
-    for (let y = shoulder; y < ya; y++) { const e = ext[0][y], eb = ext[2][y]; if (!e || !eb) continue;
-      const edge = s === 0 ? Math.max(e[1] - off[0][y] - FX, FX - (eb[0] - off[2][y])) : Math.min(e[0] - off[0][y] - FX, FX - (eb[1] - off[2][y]));
-      if (!isNaN(A.u[y])) continue;   /* rows where the sleeve already hangs apart keep their measurement */
-      const t = (y - shoulder) / Math.max(1, ya - shoulder), rr = r0 * (0.75 + 0.25 * t);
-      A.r[y] = rr; A.u[y] = s === 0 ? Math.min(edge - rr, u0 + (edge - rr - u0)) : Math.max(edge + rr, u0 + (edge + rr - u0)); }
+  /* the outer edge of the garment at the sleeve's side, as the front, the back, or both photographs show it */
+  const outerEdge = (s, y, which) => { const e = ext[0][y], eb = ext[2][y]; if (!e || !eb) return NaN;
+    const f = s === 0 ? e[1] - off[0][y] - FX : e[0] - off[0][y] - FX, b = s === 0 ? FX - (eb[0] - off[2][y]) : FX - (eb[1] - off[2][y]);
+    return which === 'F' ? f : which === 'B' ? b : (s === 0 ? Math.min(f, b) : Math.max(f, b)); };
+  const finishArms = (AA, which) => AA.forEach((A, s) => {
+    const rowsA = []; for (let y = 0; y < H; y++) if (!isNaN(A.u[y])) rowsA.push(y); if (!rowsA.length) return;
+    /* above the armpit the sleeve cap hangs from the shoulder edge with the radius it has at the armpit */
+    const ya = rowsA.find(y => y > 300) || rowsA[0], r0 = A.r[ya];
+    for (let y = shoulder; y < ya; y++) { if (!isNaN(A.u[y])) continue; const edge = outerEdge(s, y, which); if (isNaN(edge)) continue;
+      const t = (y - shoulder) / Math.max(1, ya - shoulder), rr = r0 * (0.75 + 0.25 * t); A.r[y] = rr; A.u[y] = s === 0 ? edge - rr : edge + rr; }
     const rs = []; for (let y = 0; y < H; y++) if (!isNaN(A.r[y])) rs.push(A.r[y]); rs.sort((a, b) => a - b); const rMed = rs[rs.length >> 1] || 40;
-    for (let y = 0; y < H; y++) if (!isNaN(A.r[y])) A.r[y] = Math.min(A.r[y], rMed * 1.15);   /* the cuff flare is not a fatter arm */
-    const sm = gauss(A.u, 8), sr = gauss(A.r, 8); for (let y = 0; y < H; y++) if (!isNaN(A.u[y])) { A.u[y] = sm[y]; A.r[y] = sr[y]; } });
+    for (let y = 0; y < H; y++) if (!isNaN(A.r[y])) A.r[y] = Math.min(A.r[y], rMed * (which === "both" ? 1.15 : 1.5));   /* the agreed sleeve keeps an arm's width; each photograph's own keeps its cuff */
+    const sm = gauss(A.u, 8), sr = gauss(A.r, 8); for (let y = 0; y < H; y++) if (!isNaN(A.u[y])) { A.u[y] = sm[y]; A.r[y] = sr[y]; }
+    /* smoothing must not carry the sleeve past what the photographs show at that height */
+    const loS = gauss(A.lo, 3), hiS = gauss(A.hi, 3);   /* the photographs' own edges, without the cut-out's row-to-row ragging */
+    for (let y = 0; y < H; y++) if (!isNaN(A.lo[y])) { const l = Math.max(A.u[y] - A.r[y], loS[y] + 1), h = Math.min(A.u[y] + A.r[y], hiS[y] - 1);
+      if (h - l > 8) { A.u[y] = (l + h) / 2; A.r[y] = (h - l) / 2; } }
+    /* nor past the outline on its outer side (the sleeve head follows the shoulder's curve) */
+    for (let y = 0; y < H; y++) { if (isNaN(A.u[y])) continue; const o0 = outerEdge(s, y, which); if (isNaN(o0)) continue;
+      if (s === 0) { const o = o0 - 1, l = A.u[y] - A.r[y], h = Math.min(A.u[y] + A.r[y], o); if (h - l > 8) { A.u[y] = (l + h) / 2; A.r[y] = (h - l) / 2; } }
+      else { const o = o0 + 1, h = A.u[y] + A.r[y], l = Math.max(A.u[y] - A.r[y], o); if (h - l > 8) { A.u[y] = (l + h) / 2; A.r[y] = (h - l) / 2; } } } });
+  finishArms(arm, 'both'); finishArms(armF, 'F'); finishArms(armB, 'B');
+  /* where one photograph shows no sleeve at a height the other does, that one's sleeve follows the agreed one */
+  for (const V of [armF, armB]) V.forEach((A, s) => { for (let y = 0; y < H; y++) if (isNaN(A.u[y]) && !isNaN(arm[s].u[y])) { A.u[y] = arm[s].u[y]; A.r[y] = arm[s].r[y]; } });
   /* body section: radii from the four outlines; between shoulder and armpit the width narrows from the shoulders to the free-hanging body */
   const q = [0, 1, 2, 3].map(() => new Float32Array(H)), qo = [0, 1, 2, 3].map(() => new Float32Array(H));
   const bU = bodyU.map(A => fill(gauss(A, 6)));
@@ -1431,10 +1448,13 @@ function suitGL(canvas, photos) {
     const armsHere = y >= shoulder && y <= Math.max(...y1s);
     if (armsHere) for (const k of [0, 1]) { const t = Math.min(1, Math.max(0, (y - shoulder) / Math.max(1, y0 - shoulder))), s = t * t * (3 - 2 * t);
       const bw = !isNaN(bodyU[k][y]) ? bodyU[k][y] : bU[k][y]; const full = q[k][y];
-      const target = Math.min(full, bw + 6); q[k][y] = full + (target - full) * s; qo[k][y] = Math.max(q[k][y], qo[k][y] + (target - qo[k][y]) * s); }
+      const target = Math.min(full, bw + 1); q[k][y] = full + (target - full) * s; qo[k][y] = Math.max(q[k][y], qo[k][y] + (target - qo[k][y]) * s); }
   }
-  const smooth = A => { const m = new Float32Array(H); for (let y = 0; y < H; y++) { let v = -1e9; for (let k = -4; k <= 4; k++) v = Math.max(v, A[Math.min(H - 1, Math.max(0, y + k))]); m[y] = v; } return gauss(m, 3); };
-  const qi = q.map(smooth), qs = qo.map(smooth);
+  const smooth = A => { const m = new Float32Array(H); for (let y = 0; y < H; y++) { let v = -1e9; for (let k = -2; k <= 2; k++) v = Math.max(v, A[Math.min(H - 1, Math.max(0, y + k))]); m[y] = v; } const g = gauss(m, 3); for (let y = 0; y < H; y++) g[y] = Math.max(2, Math.min(g[y], A[y] + 1) - 1); return g; };   /* on every outline, never outside it */
+  /* on the sloping shoulder the cut-out's outline jumps from row to row; seen at an angle that reads as a saw edge,
+     so there the outline itself is evened out first */
+  const even = A => { const g = gauss(A, 2.5), o = new Float32Array(A); for (let y = 0; y < H; y++) { const w = 1 - Math.min(1, Math.max(0, (y - shoulder - 10) / 30)); o[y] = A[y] + (g[y] - A[y]) * w; } return o; };
+  const qi = q.map(A => smooth(even(A))), qs = qo.map(A => smooth(even(A)));
   /* sleeve depth: where each sleeve lies front-to-back, read off the side photograph that faces it
      (front and back edge in that photograph's pixels at a few heights; the sleeves hang behind the bust) */
   const sideEdges = [{ k: 3, p: [[250, 405, 550], [300, 403, 558], [400, 400, 560], [500, 400, 552], [600, 400, 548], [700, 405, 545], [780, 410, 545]] },
@@ -1444,35 +1464,118 @@ function suitGL(canvas, photos) {
     let i = 0; while (i < p.length - 2 && y > p[i + 1][0]) i++;
     const t = Math.min(1, Math.max(0, (y - p[i][0]) / (p[i + 1][0] - p[i][0]))), a = p[i][1] + (p[i + 1][1] - p[i][1]) * t, b = p[i][2] + (p[i + 1][2] - p[i][2]) * t;
     const va = k === 1 ? a - FX - off[1][y] : FX + off[3][y] - a, vb = k === 1 ? b - FX - off[1][y] : FX + off[3][y] - b;
-    armV[s][y] = (va + vb) / 2; armRV[s][y] = Math.abs(vb - va) / 2 - 4; }
+    armV[s][y] = (va + vb) / 2; armRV[s][y] = Math.abs(vb - va) / 2; }
     /* the sleeve head is a dome sewn into the shoulder, not a cut tube: it thins to the shoulder point at the top */
     let yt = 0; while (yt < H && isNaN(arm[s].u[yt])) yt++; const L = 120;
     for (let y = yt; y < Math.min(H, yt + L); y++) { const t = (y - yt + 1) / L, e = Math.sqrt(1 - (1 - t) * (1 - t));
-      armRV[s][y] *= e; arm[s].r[y] *= 0.55 + 0.45 * e; } });
+      armRV[s][y] *= e;
+      /* seen from the front it narrows from the body side, so its outer edge stays the photograph's shoulder and the body fills the rest */
+      const sd = s === 0 ? 1 : -1; for (const A of [arm[s], armF[s], armB[s]]) { if (isNaN(A.u[y])) continue; const outer = A.u[y] + sd * A.r[y], rn = A.r[y] * (0.3 + 0.7 * e); A.r[y] = rn; A.u[y] = outer - sd * rn; } } });
+  /* the sleeve head is sewn into the shoulder: at the top it sits where the shoulder is, front to back, and only lower down
+     takes the place the side photograph shows the hanging sleeve in, so seen at an angle it never stands out of the shoulder */
+  for (const [k, sd] of [[0, 1], [1, -1]]) { let yt = 0; while (yt < H && isNaN(arm[k].u[yt])) yt++;
+    const L = 170;
+    for (let y = yt; y < Math.min(H, yt + L); y++) { if (isNaN(arm[k].u[y])) continue;
+      const t = (y - yt) / L, s = t * t * (3 - 2 * t), U = sd * outerEdge(k, y, 'both'); if (!(U > 0)) continue;
+      const f = Math.sqrt(Math.max(0, 1 - Math.pow(Math.min(1, sd * arm[k].u[y] / U), 2)));
+      const fr = qi[2][y] * f, bk = -qi[3][y] * f, vT = (fr + bk) / 2, rT = Math.max(2, (fr - bk) / 2), r0 = rT;   /* as deep as the shoulder it grows out of */
+      armV[k][y] = vT + (armV[k][y] - vT) * s; armRV[k][y] = r0 + (armRV[k][y] - r0) * s; } }
+  /* the body stops where each sleeve begins, so a sleeve never sinks into the shoulder or the side */
+  /* (at the very top the thin sleeve head sits inside the shoulder instead, so the shoulder stays closed) */
+  for (const [k, sd] of [[0, 1], [1, -1]]) { const A = arm[k]; let yt = 0; while (yt < H && isNaN(A.u[yt])) yt++;
+    for (let y = yt; y < H; y++) { if (isNaN(A.u[y])) continue; let inner = 1e9; for (const V of [arm, armF, armB]) if (!isNaN(V[k].u[y])) inner = Math.min(inner, sd * V[k].u[y] - V[k].r[y] - 1); if (inner <= 20) continue;
+      const w = Math.min(1, Math.max(0, (y - yt - 40) / 40)), lim = qi[k][y] + (Math.min(qi[k][y], inner) - qi[k][y]) * w;
+      qi[k][y] = lim; qs[k][y] = Math.min(qs[k][y], Math.max(lim, qs[k][y] + (Math.max(inner, lim) - qs[k][y]) * w)); } }
+  // Below the last reliable three-run row the cut-out mixes the cuff
+  // and jacket. Continue the jacket to a row where both cuffs have ended.
+  for (const side of [0, 1]) {
+    const start = 714, end = 816;
+    for (const profile of [qi[side], qs[side]]) {
+      for (let y = start + 1; y < end; y++) {
+        const t = (y-start)/(end-start);
+        profile[y] = profile[start]*(1-t)+profile[end]*t;
+      }
+    }
+    // Carry a full sleeve cross-section to its angled cuff plane.
+    for (let y=721; y<795; y++) {
+      for (const A of [arm[side],armF[side],armB[side]]) {
+        A.u[y]=A.u[720]+Math.max(-.10,Math.min(.10,(A.u[720]-A.u[698])/22))*(y-720);
+        A.r[y]=A.r[720];
+      }
+    }
+  }
   /* each photograph's own outline (in its own pixels) for carving what it sees as empty */
   const lim = ext.map(E => { const L = new Float32Array(H), R = new Float32Array(H);
     for (let y = 0; y < H; y++) { let a = 1e9, b = -1e9, any = false; for (let k = -12; k <= 12; k++) { const e = E[Math.min(H - 1, Math.max(0, y + k))]; if (e) { a = Math.min(a, e[0]); b = Math.max(b, e[1]); any = true; } } L[y] = any ? a : 0; R[y] = any ? b : W - 1; }
     return { L, R }; });
   let hemY = H - 1; for (let y = 900; y < H; y++) { const e = ext[0][y]; if (!e || e[1] - e[0] < 140) { hemY = y; break; } }
+  // Jacket hems and satin hems traced in the half-size fitting photographs.
+  // The narrow peak in the back jacket trace is the open vent.
+  const jacketEdges = [
+    [[132,395],[148,402],[185,409],[218,413],[222,408],[269,405],[307,396]],
+    [[154,436],[165,436],[181,442],[190,442],[211,446],[232,448],[261,442],[286,434],[316,412]],
+    [[138,397],[162,421],[175,380],[173,424],[195,428],[246,428],[277,426],[281,418],[307,403]],
+    [[134,395],[152,392],[164,421],[190,428],[224,432],[252,432],[277,428],[292,415]]
+  ];
+  const satinEdges = [
+    [[114,578],[129,591],[150,587],[202,596],[220,600],[238,598],[275,605],[294,601],[301,577],[315,561]],
+    [[150,578],[162,596],[161,638],[173,643],[198,643],[222,651],[244,653],[271,644],[293,640]],
+    [[124,567],[148,582],[171,601],[187,618],[202,620],[218,611],[246,606],[269,594],[293,599],[310,598],[315,574]],
+    [[148,609],[162,614],[185,616],[199,612],[209,633],[226,641],[241,635],[252,618],[278,606],[300,595]]
+  ];
+  // Vertical/slightly overhanging folds have a single lower envelope.
+  const trace = (points, x) => {
+    let bottom = -Infinity;
+    for(let i=1;i<points.length;i++){
+      const [u,v]=points[i-1], [w,z]=points[i];
+      if(u!==w && x>=Math.min(u,w) && x<=Math.max(u,w))
+        bottom=Math.max(bottom,v+(z-v)*(x-u)/(w-u));
+    }
+    return 2*(Number.isFinite(bottom)?bottom:(x<points[0][0]?points[0][1]:points[points.length-1][1]));
+  };
+  const measuredHems=satinEdges.map((points,k)=>Float32Array.from({length:W},(_,x)=>{
+    const guide=Math.round(trace(points,x/2)), d=rgba[k];
+    for(let y=guide+8;y>=guide-12;y--){
+      const i=4*(y*W+x), above=i-8*W;
+      if(d[i+3]>190 && d[above+3]>190 && d[i+1]>94 && d[above+1]>100) return y;
+    }
+    return guide;
+  }));
+  const satinStart = [833,904,868,875]; // first unobstructed row below each jacket
+  const satinLast = [1113,1138,1122,1175]; // last full-width row above the hem folds
+  const satinBottom = 2*Math.max(...satinEdges.flat().map(p=>p[1]));
   /* the stand's finial and metal cap are round and shiny: no fitted section holds their highlights still */
   const finY = (() => { for (let y = 60; y < 320; y++) { const e = ext[0][y]; if (e && e[1] - e[0] > 50) return y + 34; } return 150; })();
   const top = (() => { for (let y = 0; y < H; y++) if (ext[0][y]) return y; return 0; })();
-  const VH = Math.round((hemY - top) / 0.88), VY = Math.round(top - 0.06 * VH);
-  const ROWS = 14, sd = new Uint8Array(H * ROWS * 4);
+  const VH = Math.max(Math.round((hemY - top) / .88), Math.ceil((satinBottom-top)/.92)), VY = Math.round(top - 0.06 * VH);
+  const ROWS = 24, sd = new Uint8Array(H * ROWS * 4);
   const enc = (o, v) => { const qv = Math.min(65535, Math.max(0, Math.round((v + 2048) * 16))); sd[o] = qv >> 8; sd[o + 1] = qv & 255; };
   const put = (row, y, a, b) => { const o = (row * H + y) * 4; enc(o, a); enc(o + 2, b); };
   for (let y = 0; y < H; y++) {
     put(0, y, qi[0][y], qi[1][y]); put(1, y, qi[2][y], qi[3][y]); put(2, y, qs[0][y], qs[1][y]); put(3, y, qs[2][y], qs[3][y]);
-    for (const s of [0, 1]) { const on = !isNaN(arm[s].u[y]) ? 1 : 0; put(4 + 2 * s, y, on ? arm[s].u[y] : 0, armV[s][y]); put(5 + 2 * s, y, on ? arm[s].r[y] : 0, on ? armRV[s][y] : 0); }
+    for (const s of [0, 1]) { const on = !isNaN(arm[s].u[y]) ? 1 : 0; put(4 + 2 * s, y, on ? armF[s].u[y] : 0, armV[s][y]); put(5 + 2 * s, y, on ? armF[s].r[y] : 0, on ? armRV[s][y] : 0);
+      put(14 + s, y, on ? armB[s].u[y] : 0, on ? armB[s].r[y] : 0); }
     put(8, y, off[0][y], off[1][y]); put(9, y, off[2][y], off[3][y]);
     for (let k = 0; k < 4; k++) put(10 + k, y, lim[k].L[y], lim[k].R[y]);
+    for(let k=0;k<4;k++){
+      const sample=Math.max(satinStart[k],Math.min(satinLast[k],y));
+      const e=ext[k][sample], waist=Math.min(1,Math.max(0,(sample-y)/(sample-585)));
+      const mid=(e[0]+e[1])*.5, half=(e[1]-e[0])*.5*(1-.27*waist);
+      put(16+k,y,mid-half,mid+half);
+      if(y<W) put(20+k,y,trace(jacketEdges[k],y/2),measuredHems[k][y]);
+    }
   }
   const vs = 'attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}';
-  const fs = `precision highp float;varying vec2 uv;uniform sampler2D t0,t1,t2,t3,dt;uniform float ang;
-  const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX}.0,HEM=${hemY}.0,VH=${VH}.0,VW=${VH * 0.6},VY=${VY}.0,FIN=${finY}.0;
+  const fs = `precision highp float;varying vec2 uv;uniform sampler2D t0,t1,t2,t3,dt,mk;uniform float ang;
+  const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX}.0,HEM=${hemY}.0,VH=${VH}.0,VW=${(VH * 0.6).toFixed(1)},VY=${VY}.0,FIN=${finY}.0;
   float dec(vec2 v){return (v.x*255.*256.+v.y*255.)/16.-2048.;}
   vec2 row(float r,float y){vec4 v=texture2D(dt,vec2((clamp(y,0.,H-1.)+.5)/H,(r+.5)/${ROWS}.0));return vec2(dec(v.rg),dec(v.ba));}
   vec4 view(float k,vec2 q){if(k<.5)return texture2D(t0,q);if(k<1.5)return texture2D(t1,q);if(k<2.5)return texture2D(t2,q);return texture2D(t3,q);}
+  /* a photograph seen at a glancing angle is stretched across the surface: soften it along the cloth so it reads as shade, not streaks */
+  vec4 viewSoft(float k,vec2 q,float g){vec4 c=view(k,q);if(g<.02)return c;vec3 acc=c.rgb*c.a;float wa=c.a;
+   for(int i=1;i<=3;i++){float o=float(i)*5.*g;vec4 a=view(k,q+vec2(0.,o/H)),b=view(k,q-vec2(0.,o/H)),l=view(k,q+vec2(o*.5/W,0.)),r=view(k,q-vec2(o*.5/W,0.));
+    acc+=a.rgb*a.a+b.rgb*b.a+l.rgb*l.a+r.rgb*r.a;wa+=a.a+b.a+l.a+r.a;}
+   return vec4(acc/max(wa,1e-4),c.a);}
   vec4 radii(float y,float L){vec2 a=row(L,y),b=row(L+1.,y);return max(vec4(a,b),vec4(2.));}
   /* nearest crossing t>e of the ray O+tD with the body section (quadrant ellipse); returns -1 when none */
   float bodyRay(vec2 O,vec2 D,vec4 r,float e,float far,out vec2 Pn){float best=far>0.?-1e9:1e9;bool hit=false;Pn=vec2(0.);
@@ -1487,12 +1590,27 @@ function suitGL(canvas, photos) {
   /* sleeve section: an ellipse r wide (front photograph) and rr.y deep (side photograph) */
   float circRay(vec2 O,vec2 D,vec2 C,vec2 rr,float e,float far){vec2 S=1./rr;vec2 m=(O-C)*S,Ds=D*S;float a=dot(Ds,Ds),b=dot(m,Ds),c=dot(m,m)-1.,di=b*b-a*c;if(di<0.)return -1.;
    float s=sqrt(di),t1=(-b-s)/a,t2=(-b+s)/a;if(far>0.)return t2>e?t2:-1.;return t1>e?t1:(t2>e?t2:-1.);}
+  // Clip the solid sleeve to its tilted hem. When the camera sees the
+  // underside, intersect the cuff plane rather than discarding the ray.
+  float cuffRay(vec2 O,vec2 D,vec2 center,vec2 radius,float y){
+   if(radius.x<.5||radius.y<.5||y>779.)return -1.;
+   float hit=circRay(O,D,center,radius,0.,1.);
+   if(hit<0.||y<=762.)return hit;
+   float limit=center.y+radius.y*(770.-y)/8.;
+   if(O.y+hit*D.y<=limit)return hit;
+   if(D.y<=.00001)return -1.;
+   float cap=(limit-O.y)/D.y;
+   vec2 q=(O+cap*D-center)/radius;
+   return dot(q,q)<=1.?cap:-1.;
+  }
   /* how far a sleeve stands in the way from P towards a photograph: 1 well behind it, 0 clear, soft at its edge */
   float armShade(vec2 P,vec2 D,vec2 C,vec2 rr){vec2 m=(P-C)/rr,Ds=D/rr;float t=max(-dot(m,Ds)/dot(Ds,Ds),1.);vec2 q=m+t*Ds;return 1.-smoothstep(.7,1.2,dot(q,q));}
   vec2 armN(vec2 P,vec2 C,vec2 rr){vec2 d=P-C;return normalize(d/(rr*rr));}
   /* colour of a visible point: the one photograph that faces it and is not hidden from it */
-  vec4 shade(vec2 P,vec2 N,float part,float outer,float y,vec4 ri,vec2 aL,vec2 aLr,vec2 aR,vec2 aRr){
-   vec4 C[4];float R[4],V[4];float wm=1e-30,wk=0.,carve=1.,cov=0.;
+  vec4 shade(vec2 P,vec2 N,float part,float y,vec4 ri,vec2 aL,vec2 aLr,vec2 aR,vec2 aRr){
+   vec4 C[4];float R[4];float wm=1e-30,wk=0.,carve=1.,hull=1.;
+   float r1=0.,r2=0.;vec4 c1=vec4(0.),c2=vec4(0.);
+   float vv=max(dot(N,vec2(-sin(ang),cos(ang))),.05);
    for(int k=0;k<4;k++){
     float tk=float(k)*PI*.5,ck=cos(tk),sk=sin(tk);vec2 dk=vec2(-sk,ck);
     float vis=dot(N,dk);
@@ -1500,47 +1618,224 @@ function suitGL(canvas, photos) {
     if(part!=1.&&aLr.y>.5)under=max(under,armShade(P,dk,aL,aLr));
     if(part!=2.&&aRr.y>.5)under=max(under,armShade(P,dk,aR,aRr));
     vec2 Nn;if(part>.5&&bodyRay(P,dk,ri,1.,-1.,Nn)>0.)occ=1.;
-    float d=ang-tk;d=d-2.*PI*floor((d+PI)/(2.*PI));
-    float cl=pow(max(cos(d),0.),6.)+2e-4*smoothstep(-1.,0.,cos(d));
+    float d=ang-tk;d=d-2.*PI*floor((d+PI)/(2.*PI));float cd=cos(d);
+    float cl=pow(max(cd,0.),8.)+1e-6*smoothstep(-1.,0.,cd);
     vec2 o=row(8.+floor(float(k)*.5),y);float ok=mod(float(k),2.)<.5?o.x:o.y;
-    float px=FX+ok+P.x*ck+P.y*sk;vec2 lr=row(10.+float(k),y);
+    float px=FX+ok+P.x*ck+P.y*sk;vec2 lr=row(10.+float(k),y);vec2 q=vec2(px/W,y/H);
     carve*=1.-step(part,.5)*smoothstep(2.,6.,max(lr.x-px,px-lr.y));   /* every photograph's outline bounds the body, whichever way it faces */
-    C[k]=view(float(k),vec2(px/W,y/H));C[k].a=smoothstep(.55,.95,C[k].a);C[k].rgb*=1.-.06*under;   /* the cut-out fringe is not cloth; under a sleeve the side is in shade */
-    float seen=(1.-occ)*(1.-under)*smoothstep(.1,.3,vis);
-    carve*=1.-(1.-C[k].a)*seen*smoothstep(.93,.995,cos(d));      /* near a photograph's own angle, what it shows empty is empty */
-    R[k]=(1.-occ)*(1.-.998*under)*cl*smoothstep(-.02,.12,vis)*pow(.1+max(vis,0.),2.)*(.02+.98*smoothstep(.15,.6,C[k].a));   /* between angles, prefer a photograph that shows cloth here */
-    V[k]=vis;wm=max(wm,R[k]);wk=max(wk,cl);cov+=(1.-occ)*cl*smoothstep(0.,.06,vis);}
+    /* a photograph near the current angle decides the outline: what it shows as empty is empty, whichever way the surface faces */
+    vec4 mm=texture2D(mk,q);float M=k==0?mm.r:k==1?mm.g:k==2?mm.b:mm.a;
+    hull*=1.-smoothstep(.45,.8,cd)*(1.-smoothstep(.2,.6,M));
+    bool sideCam=k==1||k==3;
+    if(part>.5){
+     vec2 center=part<1.5?aL:aR, radius=part<1.5?aLr:aRr;
+     float across=sideCam?(P.y-center.y)/radius.y:(P.x-center.x)/radius.x;
+     float end=sideCam?(k==1?879.:858.):(k==0?(part<1.5?756.:735.):786.);
+     float cuff=770.-8.*clamp((P.y-center.y)/radius.y,-1.,1.);
+     q.y=(y+smoothstep(445.,cuff,y)*(end-cuff-5.))/H;
+     float sy=q.y*H;
+     vec2 cameraAxis=row(8.+floor(float(k)*.5),sy);
+     float offset=mod(float(k),2.)<.5?cameraAxis.x:cameraAxis.y;
+     vec2 axis=row(k==2? (part<1.5?14.:15.) : (part<1.5?4.:6.),min(sy,720.));
+     float armX=k==0?row(part<1.5?5.:7.,min(sy,720.)).x:axis.y;
+     /* the sleeve as the viewer sees it, edge to edge, is the sleeve as this photograph shows it, edge to edge:
+        a photograph is never asked for the side it only grazes, so nothing stretches and no second edge shows */
+     float cv=cos(ang),sv=sin(ang),hw=sqrt(pow(radius.x*cv,2.)+pow(radius.y*sv,2.));
+     float sp=clamp((dot(P-center,vec2(cv,sv)))/max(hw,1.),-1.,1.);
+     if(!sideCam)q.x=(FX+offset+ck*axis.x+sp*max(1.,armX-3.))/W;
+     else q.x=(FX+offset+sk*center.y+sp*max(1.,radius.y-3.))/W;
+     // The silhouette belongs to the fitted tube; another photo's empty
+     // armpit cannot cut horizontal slots in a solid sleeve.
+     hull=1.;
+    }else if(sideCam){
+     vec2 bounds=k==1?vec2(342.,479.):vec2(403.,548.);
+     float footprint=smoothstep(bounds.x-10.,bounds.x+9.,px)*(1.-smoothstep(bounds.y-9.,bounds.y+10.,px));
+     under=max(under,footprint*smoothstep(320.,475.,y)*(1.-smoothstep(841.,886.,y)));
+    }
+    C[k]=viewSoft(float(k),q,part>.5?0.:1.-smoothstep(.12,.4,vis));
+    C[k].a=smoothstep(.3,.75,C[k].a);
+    if(part<.5 && sideCam){
+      float shade=(1.-smoothstep(.62,.84,dot(C[k].rgb,vec3(.299,.587,.114))))*
+        smoothstep(270.,400.,y)*(1.-smoothstep(700.,816.,y))*(1.-smoothstep(.78,.99,cd));
+      C[k].rgb=mix(C[k].rgb,vec3(.83,.76,.68),shade*.32);
+     }
+    float face=smoothstep(-.35,.12,vis);   /* a rim turned a little away is still drawn by the photograph next to it */
+    float ca=1e-4+smoothstep(.25,.7,C[k].a);
+    float st=vv/max(vis,.02);   /* how much this photograph would have to stretch to cover the surface as the viewer sees it */
+    float pen=1./(1.+3.*pow(max(st-1.2,0.),2.));
+    pen=max(pen,.02*step(part,.5)*(1.-smoothstep(400.,460.,y)));   /* round the shoulders the photograph nearest the viewer keeps its own rim */
+    R[k]=(1.-occ)*(1.-.998*under)*cl*face*pen*ca   /* prefer a photograph that shows cloth here */
+        +1e-7*(1.-occ)*cl*ca;
+    /* across the back (no lapels, nothing standing off the surface) each part of the cloth keeps the photograph that faces it,
+       so the back panel, the band and the vents do not break into strips of two photographs as the suit turns */
+    if(part<.5){float mb=smoothstep(.15,-.35,N.y);
+     float Rf=(1.-occ)*(1.-.998*under)*pow(max(cd,0.),3.)*pow(max(vis,0.)+.03,4.)*ca+1e-7*(1.-occ)*cl*ca;
+     R[k]=pow(max(R[k],1e-30),1.-mb)*pow(max(Rf,1e-30),mb);}   /* cloth no photograph faces (a sleeve's inner side) still takes the nearest photograph's cloth */
+    if(part>.5){   /* a sleeve takes the photographs that show it whole (a side photograph shows only the sleeve nearest it), nearest first */
+     float shows=part<1.5?(k==1?0.:1.):(k==3?0.:1.);
+     R[k]=shows*(pow(max(cd,0.),4.)+1e-4*(1.+cd))*ca;}
+    wm=max(wm,R[k]);wk=max(wk,cl);
+    if(R[k]>r1){r2=r1;c2=c1;r1=R[k];c1=C[k];}else if(R[k]>r2){r2=R[k];c2=C[k];}}
    if(wm<1e-12)return vec4(0.);
-   vec4 acc=vec4(0.);float ws=0.,ve=0.;
-   for(int k=0;k<4;k++){float w=pow(R[k]/wm,8.);acc+=vec4(C[k].rgb*C[k].a,C[k].a)*w;ws+=w;ve+=w*max(V[k],0.);}
+   /* where the two best photographs agree, blend them softly so no seam shows; where they disagree, take one so nothing doubles */
+   float agree=c1.a>.5&&c2.a>.5?1.-smoothstep(.04,.14,length(c1.rgb-c2.rgb)):0.;
+   float n=part>.5?1.:mix(2.2,1.6,agree);   /* on the body, photographs that disagree still fade into each other over a hand's width */
+   vec4 acc=vec4(0.);float ws=0.;
+   for(int k=0;k<4;k++){float w=pow(R[k]/wm,n);acc+=vec4(C[k].rgb*C[k].a,C[k].a)*w;ws+=w;}
    float a=acc.a/max(ws,1e-6);
-   a=mix(smoothstep(.3,.7,a),a,smoothstep(.9,1.,wk));
-   a*=smoothstep(.02,.16,ve/max(ws,1e-6))*carve*smoothstep(.005,.04,cov/max(wk,1e-6));
+   /* between photographs a half-covered edge is either cloth or not; at a photograph's own angle its soft edge is kept */
+   a=mix(smoothstep(.2,.6,a),a,smoothstep(.97,1.,pow(wk,1./12.)));
+   a*=carve*hull;
    return vec4(acc.rgb/max(acc.a,1e-6)*a,a);}
+  // Orthographic projection of the skirt's own horizontal elliptical rings.
+  // Each camera supplies its measured width. The perpendicular camera gives
+  // the depth; the lining continues to the waist behind the jacket.
+  vec3 satinKnots(float k){
+   if(k<.5)return vec3(.16,.44,.78);
+   if(k<1.5)return vec3(.26,.46,.78);
+   if(k<2.5)return vec3(.11,.47,.78);
+   return vec3(.22,.46,.77);
+  }
+  // Reconstruct the overlap from a single continuous hem curve. The
+  // jacket and its hem use the same horizontal coordinate in each camera.
+  vec2 jacketSpan(float k,float y){
+   vec2 waist,hem;
+   if(k<.5){waist=vec2(145.,300.);hem=vec2(134.,306.);}
+   else if(k<1.5){waist=vec2(167.,303.);hem=vec2(155.,316.);}
+   else if(k<2.5){waist=vec2(149.,296.);hem=vec2(138.,307.);}
+   else{waist=vec2(147.,284.);hem=vec2(133.,292.);}
+   return 2.*mix(waist,hem,smoothstep(660.,842.,y));
+  }
+  vec4 jacketOverlap(float y,float x,out float bottom){
+   float q=mod(ang/(PI*.5),4.),ka=floor(q),kb=mod(ka+1.,4.),t=fract(q);
+   float blend=t*t*(3.-2.*t);
+   vec2 A=jacketSpan(ka,y),B=jacketSpan(kb,y);
+   float mid=.5*mix(A.x+A.y,B.x+B.y,blend);
+   float radius=.5*length(vec2((A.y-A.x)*cos(t*PI*.5),(B.y-B.x)*sin(t*PI*.5)));
+   float u=(x-mid)/radius, coverage=clamp(radius-abs(x-mid)+.5,0.,1.);
+   float pos=clamp(.5+.5*u,0.,1.);
+   vec2 sx=vec2(mix(A.x,A.y,pos),mix(B.x,B.y,pos));
+   vec2 edges=vec2(row(20.+ka,sx.x).x,row(20.+kb,sx.y).x);
+   bottom=mix(edges.x,edges.y,blend);
+   coverage*=1.-smoothstep(bottom-1.,bottom+1.,y);
+   if(coverage<=0.)return vec4(0.);
+   vec2 sy=min(vec2(y)+(edges-bottom)*smoothstep(698.,bottom,y),edges-2.);
+   vec4 a=view(ka,vec2(sx.x/W,sy.x/H)),b=view(kb,vec2(sx.y/W,sy.y/H));
+   float mixB=smoothstep(.2,.8,blend);
+   vec2 w=vec2(1.-mixB,mixB)*vec2(a.a,b.a);
+   float sum=w.x+w.y;
+   return vec4((a.rgb*w.x+b.rgb*w.y)/max(.001,sum),1.)*(coverage*sum);
+  }
+  vec4 satinLayer(float y,float x){
+   if(y<585.)return vec4(0.);
+   float quarter=mod(ang/(PI*.5),4.),ka=floor(quarter),kb=mod(ka+1.,4.);
+   float t=fract(quarter),blend=t*t*(3.-2.*t);
+   vec2 A=row(16.+ka,y),B=row(16.+kb,y);
+   float mid=mix(A.x+A.y,B.x+B.y,blend)*.5;
+   float radius=.5*length(vec2((A.y-A.x)*cos(t*PI*.5),(B.y-B.x)*sin(t*PI*.5)));
+   float u=(x-mid)/max(radius,1.);
+   // Track folds between corresponding highlights rather than dissolving
+   // offset copies. Knots are fractions measured from the photo's left edge.
+   vec3 knotsA=satinKnots(ka),knotsB=satinKnots(kb);
+   vec3 knots=mix(knotsA,knotsB,blend);
+   float p=clamp(.5+.5*u,0.,1.);
+   vec2 uv=vec2(0.),prev=vec2(0.);float left=0.;
+   for(int i=0;i<4;i++){
+    vec2 next=vec2(1.);float right=1.;
+    if(i<3){next=vec2(knotsA[i],knotsB[i]);right=knots[i];}
+    if(p>=left && p<=right)uv=mix(prev,next,(p-left)/(right-left));
+    prev=next;left=right;
+   }
+   // Intersect the horizontal ring in its local camera-pair frame.
+   // The two texture projections travel with the visible cloth surface.
+   vec2 radii=.5*vec2(A.y-A.x,B.y-B.x);
+   vec2 across=vec2(cos(t*PI*.5),sin(t*PI*.5)),toward=vec2(-across.y,across.x);
+   vec2 start=(x-mid)*across/radii,ray=toward/radii;
+   float linear=dot(start,ray),quadratic=dot(ray,ray);
+   float depth=(-linear+sqrt(max(0.,linear*linear-quadratic*(dot(start,start)-1.))))/quadratic;
+   vec2 surface=start+depth*ray;
+   uv=mix(uv,clamp(.5+.5*surface,0.,1.),.45);
+   float xa=mix(A.x,A.y,uv.x),xb=mix(B.x,B.y,uv.y);
+   vec2 edgeA=row(20.+ka,xa),edgeB=row(20.+kb,xb);
+   float jacket=mix(edgeA.x,edgeB.x,blend);
+
+   float bottom=mix(edgeA.y,edgeB.y,blend);
+   float coverage=clamp(radius-abs(x-mid)+.5,0.,1.)*(1.-smoothstep(bottom-3.,bottom-.5,y));
+   if(coverage<=0.)return vec4(0.);
+   float h=clamp((y-jacket)/max(1.,bottom-jacket),0.,1.);
+   // Continue visible fabric up inside the coat without projecting the coat
+   // or the stand onto the hidden skirt. Keep the photographed hem intact.
+   vec2 sy=mix(vec2(edgeA.x,edgeB.x)+2.,vec2(edgeA.y,edgeB.y)-1.,h);
+   // The upper skirt is hidden in the fitting photos. Extend clean satin
+   // up from below the shadows instead of reusing jacket pixels in the vent.
+   vec4 clearRows=vec4(${satinStart.map(n=>n.toFixed(1)).join(',')});
+   vec2 first=vec2(ka<.5?clearRows.x:ka<1.5?clearRows.y:ka<2.5?clearRows.z:clearRows.w,
+                   kb<.5?clearRows.x:kb<1.5?clearRows.y:kb<2.5?clearRows.z:clearRows.w)+9.;
+   vec2 delta=sy-first;
+   sy=first+sqrt(delta*delta+vec2(36.))+max(jacket-y,0.)*.18;
+   vec2 sampleA=row(16.+ka,sy.x),sampleB=row(16.+kb,sy.y);
+   vec2 sampleX=vec2(mix(sampleA.x,sampleA.y,uv.x),mix(sampleB.x,sampleB.y,uv.y));
+   // At a measured view, use its original pixels for all exposed satin.
+   // Fade the constraint away before the next view contributes its folds.
+   vec2 measured=vec2(1.-smoothstep(0.,.22,t),smoothstep(.78,1.,t));
+   vec2 directEdge=vec2(row(20.+ka,x).x,row(20.+kb,x).x);
+   measured*=smoothstep(directEdge+2.,directEdge+10.,vec2(y));
+   sampleX=mix(sampleX,vec2(x),measured);
+   sy=mix(sy,vec2(y),measured);
+   xa=sampleX.x;xb=sampleX.y;
+   vec4 ca=view(ka,vec2(xa/W,sy.x/H)),cb=view(kb,vec2(xb/W,sy.y/H));
+   // Soft moving join around the circumference. At each camera its own
+   // photograph covers the full visible face, including both silhouettes.
+   float join=smoothstep(.88-1.76*blend-.12,.88-1.76*blend+.12,-u*.76);
+   vec2 weights=vec2(1.-join,join)*vec2(ca.a,cb.a);
+   float total=weights.x+weights.y;
+   vec3 color=(ca.rgb*weights.x+cb.rgb*weights.y)/max(.001,total);
+   return vec4(color,1.)*(coverage*total);
+  }
   void main(){float y=VY+uv.y*VH,x=FX+(uv.x-.5)*VW;          /* the canvas shows the garment, not the whole photograph: finial to hem */
-   if(y<0.||y>HEM+4.){gl_FragColor=vec4(0.);return;}           /* the stand below the skirt is not part of the garment */
+   if(y<0.||y>${satinBottom}.0+2.){gl_FragColor=vec4(0.);return;}           /* the stand below the skirt is not part of the garment */
    float c=cos(ang),s=sin(ang),xp=x-FX;
+   vec4 satin=satinLayer(y,x);
+   if(y>900.){gl_FragColor=satin;return;}
    vec2 D=vec2(-s,c),O=xp*vec2(c,s)-2000.*D;                  /* viewer ray from far behind, travelling towards the viewer */
    vec4 ri=radii(y,0.),ro=radii(y,2.);
-   vec2 aL=row(4.,y),aLr=row(5.,y),aR=row(6.,y),aRr=row(7.,y);
-   vec2 N1,N2;float tb=bodyRay(O,D,ri,0.,1.,N1),to=bodyRay(O,D,ro,0.,1.,N2);
-   float tA=aLr.y>.5?circRay(O,D,aL,aLr,0.,1.):-1.,tB=aRr.y>.5?circRay(O,D,aR,aRr,0.,1.):-1.;
-   float outer=0.;if(tb<0.&&to>0.){tb=to;N1=N2;outer=1.;}
-   /* every surface on the ray, nearest first: a sleeve's soft edge lets the body behind it show */
-   vec4 L0=tb>0.?shade(O+tb*D,N1,0.,outer,y,ri,aL,aLr,aR,aRr):vec4(0.);
-   vec4 L1=tA>0.?shade(O+tA*D,armN(O+tA*D,aL,aLr),1.,0.,y,ri,aL,aLr,aR,aRr):vec4(0.);
-   vec4 L2=tB>0.?shade(O+tB*D,armN(O+tB*D,aR,aRr),2.,0.,y,ri,aL,aLr,aR,aRr):vec4(0.);
+   vec2 aL=row(4.,y),aLr=row(5.,y),aR=row(6.,y),aRr=row(7.,y),bL=row(14.,y),bR=row(15.,y);
+   float wF=.5+.5*cos(ang);   /* near the front the sleeves are as the front photograph shows them, near the back as the back one does */
+   aL.x=mix(bL.x,aL.x,wF);aLr.x=mix(bL.y,aLr.x,wF);aR.x=mix(bR.x,aR.x,wF);aRr.x=mix(bR.y,aRr.x,wF);
+   // Ease the side seam outward while keeping the hem on the inner fit.
+   ri=mix(ri,ro,.16*(1.-smoothstep(717.,790.,y)));
+   vec2 N1,N2;float tb=bodyRay(O,D,ri,0.,1.,N1);
+   if(tb<0. && y<860.){tb=bodyRay(O,D,ro,0.,1.,N2);N1=N2;}
+   float tA=cuffRay(O,D,aL,aLr,y),tB=cuffRay(O,D,aR,aRr,y);
+   vec4 L0=tb>0.?shade(O+tb*D,N1,0.,y,ri,aL,aLr,aR,aRr):vec4(0.);
+   if(y>698.){
+    float bottom;vec4 hemPanel=jacketOverlap(y,x,bottom);
+    L0=mix(L0,hemPanel,smoothstep(bottom-92.,bottom-40.,y));
+    if(tb<0. && L0.a>0.)tb=2000.;
+   }
+   vec4 L1=tA>0.?shade(O+tA*D,armN(O+tA*D,aL,aLr),1.,y,ri,aL,aLr,aR,aRr):vec4(0.);
+   vec4 L2=tB>0.?shade(O+tB*D,armN(O+tB*D,aR,aRr),2.,y,ri,aL,aLr,aR,aRr):vec4(0.);
+   // Light the inward-facing cuff lining from the corresponding sleeve.
+   if(tA>0. && abs(y-770.+8.*(O.y+tA*D.y-aL.y)/aLr.y)<.02)
+    L1=vec4(view(3.,vec2(467./W,694./H)).rgb*.88,1.);
+   if(tB>0. && abs(y-770.+8.*(O.y+tB*D.y-aR.y)/aRr.y)<.02)
+    L2=vec4(view(1.,vec2(410./W,694./H)).rgb*.88,1.);
    float t0=tb>0.?tb:-1e9,t1=tA>0.?tA:-1e9,t2=tB>0.?tB:-1e9;
    /* sort three layers by distance (larger t is nearer the viewer) */
    vec4 a=L0,b=L1,cc=L2;float ta=t0,tb2=t1,tc=t2;
    if(tb2>ta){vec4 q=a;a=b;b=q;float u=ta;ta=tb2;tb2=u;}
    if(tc>ta){vec4 q=a;a=cc;cc=q;float u=ta;ta=tc;tc=u;}
    if(tc>tb2){vec4 q=b;b=cc;cc=q;float u=tb2;tb2=tc;tc=u;}
-   vec4 col=a;col+=b*(1.-col.a);col+=cc*(1.-col.a);
-   /* there the photographs simply turn into each other */
-   if(y<FIN+8.){float g=mod(ang/(PI*.5),4.),k0=floor(g),k1=mod(k0+1.,4.),f=smoothstep(.15,.85,g-k0);
-    vec4 A=view(k0,vec2(x/W,y/H)),B=view(k1,vec2(x/W,y/H));A.rgb*=A.a;B.rgb*=B.a;vec4 fl=mix(A,B,f);
-    col=mix(fl,col,smoothstep(FIN-8.,FIN+8.,y));}
+   /* where the sleeve head and the shoulder meet, the two surfaces cross row by row: blend them over a few pixels of depth
+      so the seam is a soft join, not a saw edge */
+   float fz=tb2>-1e8?.5+.5*smoothstep(0.,7.,ta-tb2):1.;
+   vec4 col=a*fz;col+=b*(1.-col.a);col+=cc*(1.-col.a);
+   col+=satin*(1.-col.a);
+   // The round metal finial shares a vertical axis in all four views.
+   // Hold its highlight in studio light throughout the turn.
+   if(y<FIN+8.){
+    vec4 cap=view(0.,vec2(x/W,y/H));cap.rgb*=cap.a;
+    col=mix(cap,col,smoothstep(FIN-8.,FIN+8.,y));}
    gl_FragColor=col;}`;
   const sh = (ty, src) => { const o = gl.createShader(ty); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
   const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr);
@@ -1552,7 +1847,35 @@ function suitGL(canvas, photos) {
     for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
     for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, data ? gl.NEAREST : gl.LINEAR);
     if (data) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); else { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); } };
-  photos.forEach((im, k) => { tex(k, im); gl.uniform1i(gl.getUniformLocation(pr, 't' + k), k); });
+  /* the cut-out's soft edge carries the old background's tint (light on one photograph, dark on another): give every edge pixel
+     the colour of the cloth just inside it, so a rim turned towards the viewer shows cloth, not a halo */
+  const clean = d => { const o = new Uint8Array(d), N = W * H, src = new Int32Array(N).fill(-1), dist = new Uint8Array(N).fill(255), R = 12, OK = 235;
+    for (let y = 0; y < H; y++) { const r0 = y * W;
+      for (let pass = 0; pass < 2; pass++) { let last = -1;
+        for (let j = 0; j < W; j++) { const x = pass ? W - 1 - j : j, i = r0 + x;
+          if (d[i * 4 + 3] >= OK) { last = x; dist[i] = 0; src[i] = i; } else if (last >= 0) { const dd = Math.abs(x - last); if (dd <= R && dd < dist[i]) { dist[i] = dd; src[i] = r0 + last; } } } } }
+    for (let x = 0; x < W; x++) for (let pass = 0; pass < 2; pass++) { let last = -1;
+      for (let j = 0; j < H; j++) { const y = pass ? H - 1 - j : j, i = y * W + x;
+        if (d[i * 4 + 3] >= OK) last = y; else if (last >= 0 && dist[i] === 255) { const dd = Math.abs(y - last); if (dd <= R) { dist[i] = 254; src[i] = last * W + x; } } } }
+    for (let i = 0; i < N; i++) if (dist[i] > 0 && src[i] >= 0) { const s4 = src[i] * 4, i4 = i * 4; o[i4] = d[s4]; o[i4 + 1] = d[s4 + 1]; o[i4 + 2] = d[s4 + 2]; }
+    return o; };
+  rgba.forEach((d, k) => { gl.activeTexture(gl.TEXTURE0 + k); const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+    for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, clean(d));
+    gl.uniform1i(gl.getUniformLocation(pr, 't' + k), k); });
+  /* the four outlines, widened by a few pixels for the cut-out's own wobble, one per channel */
+  const md = new Uint8Array(W * H * 4), tmp = new Uint8Array(W * H), DIL = 8;
+  rgba.forEach((d, k) => {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let m = 0; for (let e = -DIL; e <= DIL; e++) { const xx = x + e; if (xx >= 0 && xx < W && d[(y * W + xx) * 4 + 3] > 128) { m = 255; break; } } tmp[y * W + x] = m; }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let m = 0; for (let e = -DIL; e <= DIL; e++) { const yy = y + e; if (yy >= 0 && yy < H && tmp[yy * W + x]) { m = 255; break; } } md[(y * W + x) * 4 + k] = m; }
+    /* soften it along the height so a row's ragged cut does not punch a row of holes */
+    for (let x = 0; x < W; x++) { let acc = 0; const R = 6, col = new Uint16Array(H); for (let y = 0; y < H; y++) col[y] = md[(y * W + x) * 4 + k];
+      for (let y = -R; y < H; y++) { if (y + R < H) acc += col[y + R]; if (y - R - 1 >= 0) acc -= col[y - R - 1]; if (y >= 0) md[(y * W + x) * 4 + k] = Math.round(acc / (2 * R + 1)); } } });
+  gl.activeTexture(gl.TEXTURE5); const mt = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, mt);
+  for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+  for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, md); gl.uniform1i(gl.getUniformLocation(pr, 'mk'), 5);
   tex(4, null, H, ROWS, sd); gl.uniform1i(gl.getUniformLocation(pr, 'dt'), 4);
   const uAng = gl.getUniformLocation(pr, 'ang');
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
