@@ -5,7 +5,7 @@
 (() => {
 'use strict';
 const SRC = document.getElementById('content');
-const ORIG = SRC.textContent;
+let ORIG = SRC.textContent;
 let C = JSON.parse(ORIG);
 const Q = new URLSearchParams(location.search);
 const LOCAL_EDIT = false; // static export: editing happens on the Claude version
@@ -14,14 +14,15 @@ const nav = document.getElementById('nav');
 const LANGS = C.langs.map(l => l[0]);
 const DKEY = 'zj-draft-v2';
 let lang = 'en', cleanup = [], editing = false, canEdit = LOCAL_EDIT, dirtyFlag = false;
-const caps = { artifact: null, assets: null, downloads: null };
+const caps = { artifact: null, assets: null, downloads: null, github: null };
+const blobUrls = {}; // files uploaded in this visit, shown from memory until the site republishes
 
 /* ---------- helpers ---------- */
 const t = v => v == null ? '' : (typeof v === 'string' ? v : (v[lang] || v.en || ''));
 const ui = k => t(C.ui[k]);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isUrl = k => typeof k === 'string' && /[/:]/.test(k);
-const big = k => !k ? '' : (isUrl(k) ? k : (C.remote && C.remote[k]) || `media/${k}.webp`);
+const big = k => !k ? '' : blobUrls[k] || (isUrl(k) ? k : (C.remote && C.remote[k]) || `media/${k}.webp`);
 const thumb = big;
 /* small images come from sprite sheets (C.atlas); anything not in a sheet, such as an upload, uses its own file */
 function sprite(k, alt = '') {
@@ -32,7 +33,7 @@ function sprite(k, alt = '') {
   const bp = `${(AW > w ? x / (AW - w) * 100 : 0).toFixed(3)}% ${(AH > h ? y / (AH - h) * 100 : 0).toFixed(3)}%`;
   return `<span class="sprite" role="img" aria-label="${esc(alt)}" style="aspect-ratio:${w}/${h};background-image:url(media/${f}.webp);background-size:${bs};background-position:${bp}"></span>`;
 }
-const vsrc = k => isUrl(k) ? k : `media/${k}.mp4`;
+const vsrc = k => blobUrls[k] || (isUrl(k) ? k : `media/${k}.mp4`);
 const vposter = b => b.poster ? big(b.poster) : (isUrl(b.src) ? '' : `media/${b.src}-poster.jpg`);
 const dims = () => C.dims || (C.dims = {});
 const ratio = k => { const d = dims()[k]; return d ? d[0] / d[1] : 0.75; };
@@ -64,8 +65,8 @@ function setP(p, v) {
   o[ks[ks.length - 1]] = v;
 }
 const EL = {
-  en: { heroAlt: 'Second header image (optional)', edit: 'Edit site', editing: 'Editing', typing: 'Text you type goes into', preview: 'Preview', back: 'Back to editing', undo: 'Undo', discard: 'Discard', publish: 'Publish', exit: 'Exit', saved: 'All changes published', unsaved: 'Unpublished changes (saved on this device)', publishing: 'Publishing…', addImg: '+ Add images', addSec: '+ Add section', grid: 'Image grid', text: 'Text', video: 'Video', wide: 'Wide image', del: 'Delete', up: 'Move up', down: 'Move down', left: 'Move left', right: 'Move right', rep: 'Replace', cols: 'Columns', cover: 'Cover on the Collections page', hero: 'Opening image', theme: 'Colours', bg: 'Background', fg: 'Text', accent: 'Accent', delSeries: 'Delete this collection', newSeries: '+ New collection', newExtra: '+ New page', open: 'Open', sure: 'Click again to confirm', gallery: 'Images floating around the name', frames: 'Rotating dress — front, right, back, left', sphere: 'Sphere images', cv: 'Replace résumé (PDF)', addRow: '+ Add', uploading: 'Uploading…', noUpload: 'Uploading works on the published page in Claude.', heic: 'This photo format cannot be read here. Export it as JPG and try again.', tooBig: 'File is over 20 MB. Compress it and try again.', conflict: 'A newer version was published elsewhere; the page reloaded to it.', failed: 'Could not publish: ', name: 'Name of the new collection', ok: 'Create', cancel: 'Cancel', local: 'Local preview: Publish downloads a new index.html to replace the one in the site folder.', caption: 'caption', title: 'Title', body: 'Text', kindExtra: 'Show under “Also in the portfolio”', sphereTitle: 'Sphere title', email: 'Email', drag: 'Drag to reorder' },
-  zh: { heroAlt: '开篇第二张图（可选）', edit: '编辑网站', editing: '编辑中', typing: '现在输入的文字写入', preview: '预览', back: '返回编辑', undo: '撤销', discard: '放弃修改', publish: '发布', exit: '退出', saved: '所有修改已发布', unsaved: '有未发布的修改（已暂存在本设备）', publishing: '正在发布…', addImg: '+ 添加图片', addSec: '+ 添加板块', grid: '图片网格', text: '文字', video: '视频', wide: '大图', del: '删除', up: '上移', down: '下移', left: '左移', right: '右移', rep: '替换', cols: '列数', cover: 'Collections 页面封面', hero: '开篇大图', theme: '配色', bg: '背景', fg: '文字', accent: '强调色', delSeries: '删除这个系列', newSeries: '+ 新建系列', newExtra: '+ 新建页面', open: '打开', sure: '再点一次确认', gallery: '名字周围漂浮的图片', frames: '旋转裙子 — 正面、右侧、背面、左侧', sphere: '过程球图片', cv: '替换简历（PDF）', addRow: '+ 添加', uploading: '上传中…', noUpload: '上传功能需在 Claude 中打开已发布的页面使用。', heic: '这种照片格式在这里无法读取，请导出为 JPG 后再试。', tooBig: '文件超过 20 MB，请压缩后再试。', conflict: '别处发布了更新的版本，页面已刷新到该版本。', failed: '发布失败：', name: '新系列名称', ok: '创建', cancel: '取消', local: '本地预览：点“发布”会下载新的 index.html，用它替换网站文件夹里的同名文件。', caption: '图注', title: '标题', body: '正文', kindExtra: '放在“作品集其他内容”中', sphereTitle: '球体标题', email: '邮箱', drag: '拖动可调整顺序' }
+  en: { dup: 'Duplicate', ghTitle: 'Edit the site', ghText: 'Paste a GitHub access token. You only do this once on each device; it stays in this browser.', ghToken: 'Access token', ghSteps: '<li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create a fine-grained token on GitHub</a></li><li>Repository access → Only select repositories → zitongportfolio.github.io</li><li>Permissions → Contents → Read and write</li><li>Generate, copy and paste it here</li>', ghEnter: 'Start editing', ghChecking: 'Checking…', ghBad: 'GitHub did not accept this token: ', ghNoWrite: 'This token cannot write to the site. Give it Contents: Read and write.', ghSignout: 'Sign out', ghLive: 'Published. The site updates in about a minute (refresh to see it).', ghClash: 'These parts were also changed on the site since you opened it: {x}. Press Publish again within 8 seconds to keep your version of them.', ghNothing: 'Nothing new to publish.', heroAlt: 'Second header image (optional)', edit: 'Edit site', editing: 'Editing', typing: 'Text you type goes into', preview: 'Preview', back: 'Back to editing', undo: 'Undo', discard: 'Discard', publish: 'Publish', exit: 'Exit', saved: 'All changes published', unsaved: 'Unpublished changes (saved on this device)', publishing: 'Publishing…', addImg: '+ Add images', addSec: '+ Add section', grid: 'Image grid', text: 'Text', video: 'Video', wide: 'Wide image', del: 'Delete', up: 'Move up', down: 'Move down', left: 'Move left', right: 'Move right', rep: 'Replace', cols: 'Columns', cover: 'Cover on the Collections page', hero: 'Opening image', theme: 'Colours', bg: 'Background', fg: 'Text', accent: 'Accent', delSeries: 'Delete this collection', newSeries: '+ New collection', newExtra: '+ New page', open: 'Open', sure: 'Click again to confirm', gallery: 'Images floating around the name', frames: 'Rotating dress — front, right, back, left', sphere: 'Sphere images', cv: 'Replace résumé (PDF)', addRow: '+ Add', uploading: 'Uploading…', noUpload: 'Uploading works on the published page in Claude.', heic: 'This photo format cannot be read here. Export it as JPG and try again.', tooBig: 'File is over 20 MB. Compress it and try again.', conflict: 'A newer version was published elsewhere; the page reloaded to it.', failed: 'Could not publish: ', name: 'Name of the new collection', ok: 'Create', cancel: 'Cancel', local: 'Local preview: Publish downloads a new index.html to replace the one in the site folder.', caption: 'caption', title: 'Title', body: 'Text', kindExtra: 'Show under “Also in the portfolio”', sphereTitle: 'Sphere title', email: 'Email', drag: 'Drag to reorder' },
+  zh: { dup: '复制', ghTitle: '进入修改端', ghText: '粘贴一个 GitHub 访问令牌。每台设备只需要做一次，令牌只保存在这个浏览器里。', ghToken: '访问令牌', ghSteps: '<li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">在 GitHub 创建 fine-grained 令牌</a></li><li>Repository access → Only select repositories → 选 zitongportfolio.github.io</li><li>Permissions → Contents → Read and write</li><li>点 Generate，复制后粘贴到这里</li>', ghEnter: '开始编辑', ghChecking: '正在验证…', ghBad: 'GitHub 没有接受这个令牌：', ghNoWrite: '这个令牌不能写入网站，请把 Contents 设为 Read and write。', ghSignout: '退出登录', ghLive: '已发布，网站大约一分钟后更新（刷新即可看到）。', ghClash: '你打开页面之后，网站上这些部分也被改过：{x}。8 秒内再点一次“发布”会用你的版本覆盖它们。', ghNothing: '没有新的修改需要发布。', heroAlt: '开篇第二张图（可选）', edit: '编辑网站', editing: '编辑中', typing: '现在输入的文字写入', preview: '预览', back: '返回编辑', undo: '撤销', discard: '放弃修改', publish: '发布', exit: '退出', saved: '所有修改已发布', unsaved: '有未发布的修改（已暂存在本设备）', publishing: '正在发布…', addImg: '+ 添加图片', addSec: '+ 添加板块', grid: '图片网格', text: '文字', video: '视频', wide: '大图', del: '删除', up: '上移', down: '下移', left: '左移', right: '右移', rep: '替换', cols: '列数', cover: 'Collections 页面封面', hero: '开篇大图', theme: '配色', bg: '背景', fg: '文字', accent: '强调色', delSeries: '删除这个系列', newSeries: '+ 新建系列', newExtra: '+ 新建页面', open: '打开', sure: '再点一次确认', gallery: '名字周围漂浮的图片', frames: '旋转裙子 — 正面、右侧、背面、左侧', sphere: '过程球图片', cv: '替换简历（PDF）', addRow: '+ 添加', uploading: '上传中…', noUpload: '上传功能需在 Claude 中打开已发布的页面使用。', heic: '这种照片格式在这里无法读取，请导出为 JPG 后再试。', tooBig: '文件超过 20 MB，请压缩后再试。', conflict: '别处发布了更新的版本，页面已刷新到该版本。', failed: '发布失败：', name: '新系列名称', ok: '创建', cancel: '取消', local: '本地预览：点“发布”会下载新的 index.html，用它替换网站文件夹里的同名文件。', caption: '图注', title: '标题', body: '正文', kindExtra: '放在“作品集其他内容”中', sphereTitle: '球体标题', email: '邮箱', drag: '拖动可调整顺序' }
 };
 const E = k => (EL[lang] || EL.en)[k] || EL.en[k];
 
@@ -128,12 +129,12 @@ document.addEventListener('click', async e => {
   } catch (err) { if (!err || err.code !== 'declined') window.open(href, '_blank', 'noopener'); }
 });
 
-function foot() {
+function foot(gear) {
   return `<footer class="foot">
     <a class="mail" href="mailto:${esc(C.email)}">${esc(C.email)}</a>
     ${(C.links || []).map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join('')}
     <a href="${esc(resumeHref())}" data-cv target="_blank" rel="noopener">${esc(ui('resume'))} ↓</a>
-    <span class="sp">© 2026 ${esc(C.name)} · ${esc(ui('based'))}</span>
+    <span class="sp">© 2026 ${esc(C.name)} · ${esc(ui('based'))}${gear ? `<button type="button" class="gear" data-gear title="${esc(E('edit'))}" aria-label="${esc(E('edit'))}">⚙</button>` : ''}</span>
   </footer>`;
 }
 
@@ -201,7 +202,7 @@ function efig(lp, i, it, fields) {
   const k = ik(it), d = dims()[k] || [3, 4];
   const capHtml = (fields || []).map(f => tx(`${lp}.${i}.${f}`, 'div', 'ecap', E('caption'))).join('');
   return `<figure class="efig" data-lp="${lp}" data-i="${i}">
-    ${tb([B('l', '←', `aria-label="${E('left')}"`), B('r', '→', `aria-label="${E('right')}"`), B('rep', '⟳', `aria-label="${E('rep')}"`), B('del', '✕', `aria-label="${E('del')}"`)])}
+    ${tb([B('l', '←', `aria-label="${E('left')}"`), B('r', '→', `aria-label="${E('right')}"`), B('dup', '⧉', `aria-label="${E('dup')}"`), B('rep', '⟳', `aria-label="${E('rep')}"`), B('del', '✕', `aria-label="${E('del')}"`)])}
     <div class="ph" draggable="true" title="${esc(E('drag'))}">${k ? `<img src="${esc(thumb(k))}" alt="" width="${d[0]}" height="${d[1]}" loading="lazy" draggable="false">` : ''}</div>${capHtml}</figure>`;
 }
 function elist(lp, kind, fields, cls = '') {
@@ -2141,7 +2142,7 @@ function block(b, s, bp) {
   const wrap = inner => {
     if (!editing) return `<section class="blk">${inner}</section>`;
     const colsCtl = ['grid', 'mood'].includes(b.t) ? `<span class="ecols">${E('cols')} ${B('cols-', '−')}<b>${b.cols || 3}</b>${B('cols+', '+')}</span>` : '';
-    return `<section class="blk eblk" data-bp="${bp}"><div class="ebar">${colsCtl}${B('bup', '↑', `aria-label="${E('up')}"`)}${B('bdn', '↓', `aria-label="${E('down')}"`)}${B('bdel', '✕ ' + E('del'))}</div>${inner}</section>`;
+    return `<section class="blk eblk" data-bp="${bp}"><div class="ebar">${colsCtl}${B('bup', '↑', `aria-label="${E('up')}"`)}${B('bdn', '↓', `aria-label="${E('down')}"`)}${B('bdup', '⧉ ' + E('dup'))}${B('bdel', '✕ ' + E('del'))}</div>${inner}</section>`;
   };
   if (editing) {
     switch (b.t) {
@@ -2358,7 +2359,7 @@ function renderAbout() {
     </div></section>
     <section class="end"><div><span class="kick" style="color:var(--muted)">${esc(ui('contact'))}</span><a class="nextlink" href="mailto:${esc(C.email)}"><b style="font-size:clamp(26px,3.4vw,52px)">${esc(C.email)}</b></a></div>
       <div class="cta"><a class="btn fill" href="${esc(resumeHref())}" data-cv target="_blank" rel="noopener">${esc(ui('resume'))} ↓</a><a class="btn" href="${link('collections')}">${esc(ui('viewAll'))} →</a></div></section>
-    ${foot()}</article>`;
+    ${foot(true)}</article>`;
   bindFigures();
 }
 
@@ -2399,13 +2400,13 @@ addEventListener('hashchange', route);
 const hist = [];
 let pendingSnap = null;
 const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h); };
-const BASE = hash(ORIG);
+let BASE = hash(ORIG);
 function snapshot() { hist.push(JSON.stringify(C)); if (hist.length > 60) hist.shift(); }
 let saveT = 0;
 function dirty() {
   dirtyFlag = true;
   clearTimeout(saveT);
-  saveT = setTimeout(() => { try { localStorage.setItem(DKEY, JSON.stringify({ base: BASE, data: JSON.stringify(C) })); } catch (e) {} }, 400);
+  saveT = setTimeout(() => { try { localStorage.setItem(DKEY, JSON.stringify({ base: BASE, orig: ORIG, data: JSON.stringify(C) })); } catch (e) {} }, 400);
   renderBar(true);
 }
 function rerender() { keepScroll = Math.max(scrollY, 1.0001); route(); }
@@ -2436,7 +2437,7 @@ function renderBar(onlyStatus) {
       <button type="button" class="ebtn" data-e="discard" ${dirtyFlag ? '' : 'disabled'}>${E('discard')}</button>
       <button type="button" class="ebtn" data-e="preview">${E('preview')}</button>
       <button type="button" class="ebtn main" data-e="publish">${E('publish')}</button>
-      <button type="button" class="ebtn" data-e="off">${E('exit')}</button>`;
+      <button type="button" class="ebtn" data-e="off">${E('exit')}</button>${caps.github ? `<button type="button" class="ebtn" data-e="signout">${E('ghSignout')}</button>` : ''}`;
   }
   bar.onclick = onBar;
 }
@@ -2455,6 +2456,7 @@ async function onBar(e) {
   else if (a === 'undo') { if (!hist.length) return; C = JSON.parse(hist.pop()); dirty(); rerender(); }
   else if (a === 'discard') { twice(b, () => { C = JSON.parse(ORIG); hist.length = 0; dirtyFlag = false; try { localStorage.removeItem(DKEY); } catch (x) {} rerender(); }); }
   else if (a === 'publish') publish(b);
+  else if (a === 'signout') ghSignout();
 }
 let previewMode = false;
 function startEditing() {
@@ -2464,7 +2466,11 @@ function startEditing() {
     try {
       const d = JSON.parse(localStorage.getItem(DKEY) || 'null');
       if (d && d.base === BASE && d.data !== JSON.stringify(C)) { C = JSON.parse(d.data); dirtyFlag = true; }
-      else if (d && d.base !== BASE) localStorage.removeItem(DKEY);
+      else if (d && d.base !== BASE) {
+        /* a draft made on an older version of the site: carry its changes over onto this version */
+        if (d.orig && d.data !== d.orig) { C = merge3(JSON.parse(d.orig), JSON.parse(d.data), JSON.parse(ORIG)).out; dirtyFlag = true; }
+        else localStorage.removeItem(DKEY);
+      }
     } catch (x) {}
   }
   if (LOCAL_EDIT && !caps.artifact) toast(E('local'), 7000);
@@ -2500,6 +2506,7 @@ function buildHtml() {
 `;
 }
 async function publish(btn) {
+  if (caps.github) return ghPublish(btn);
   const html = buildHtml();
   if (!caps.artifact) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' })); a.download = 'index.html'; document.body.appendChild(a); a.click(); a.remove();
@@ -2511,7 +2518,7 @@ async function publish(btn) {
     await caps.artifact.publish(html);
     dirtyFlag = false; renderBar();
   } catch (err) {
-    try { localStorage.setItem(DKEY, JSON.stringify({ base: BASE, data: JSON.stringify(C) })); } catch (x) {}
+    try { localStorage.setItem(DKEY, JSON.stringify({ base: BASE, orig: ORIG, data: JSON.stringify(C) })); } catch (x) {}
     if (err && err.code === 'conflict') toast(E('conflict'));
     else toast(E('failed') + ((err && (err.code || err.message)) || ''));
     btn.disabled = false; btn.textContent = E('publish');
@@ -2539,11 +2546,12 @@ async function prepImage(file) {
   return { blob: blob || file, w, h };
 }
 async function upload(file) {
-  if (!caps.assets) { toast(E('noUpload')); throw new Error('noassets'); }
+  if (!caps.assets && !caps.github) { toast(E('noUpload')); throw new Error('noassets'); }
   let blob = file, w = 0, h = 0;
   if (file.type.startsWith('image/')) { try { ({ blob, w, h } = await prepImage(file)); } catch (e) { toast(E('heic')); throw e; } }
   if (blob.size > 20 * 1024 * 1024) { toast(E('tooBig')); throw new Error('big'); }
-  const r = await caps.assets.upload(blob);
+  if (!w && /^image\/(gif|png|jpe?g|webp)/.test(blob.type)) { try { const b = await createImageBitmap(blob); w = b.width; h = b.height; } catch (x) {} }
+  const r = caps.github ? { url: await ghUpload(blob, file.name) } : await caps.assets.upload(blob);
   if (w) dims()[r.url] = [w, h];
   return r.url;
 }
@@ -2652,6 +2660,7 @@ async function onEditClick(e) {
   switch (a) {
     case 'l': case 'r': mutate(() => move(getP(lp), i, i + (a === 'l' ? -1 : 1))); break;
     case 'del': mutate(() => getP(lp).splice(i, 1)); break;
+    case 'dup': mutate(() => { const L = getP(lp); L.splice(i + 1, 0, JSON.parse(JSON.stringify(L[i]))); }); break;
     case 'rep': {
       const [f] = await pick('image/*'); if (!f) return;
       let url; try { url = await upload(f); } catch (x) { return; }
@@ -2682,6 +2691,7 @@ async function onEditClick(e) {
       break;
     }
     case 'bup': case 'bdn': { const ks = P(bp), j = +ks.pop(); mutate(() => move(getP(ks.join('.')), j, j + (a === 'bup' ? -1 : 1))); break; }
+    case 'bdup': { const ks = P(bp), j = +ks.pop(); mutate(() => { const L = getP(ks.join('.')); L.splice(j + 1, 0, JSON.parse(JSON.stringify(L[j]))); }); break; }
     case 'bdel': twice(btn, () => { const ks = P(bp), j = +ks.pop(); mutate(() => getP(ks.join('.')).splice(j, 1)); }); break;
     case 'cols+': case 'cols-': mutate(() => { const b = getP(bp); b.cols = Math.max(1, Math.min(6, (b.cols || 3) + (a === 'cols+' ? 1 : -1))); }); break;
     case 'secmenu': { const m = btn.nextElementSibling; m.hidden = !m.hidden; break; }
@@ -2739,9 +2749,133 @@ function ask(label) {
   });
 }
 
+/* ---------- GitHub editing: the small gear at the foot of About ----------
+   The site is a static GitHub Pages export, so edits are written straight to the
+   repository with a fine-grained token that the owner pastes once per device.
+   Uploads go to dist/media/u/; Publish rewrites only the content JSON inside
+   dist/index.html (merged with anything changed on the site since the page loaded),
+   and the repository's workflow republishes the site. */
+const GH = { repo: 'zitongportfolio/zitongportfolio.github.io', branch: 'main', file: 'dist/index.html', key: 'zj-gh-token' };
+let ghToken = ''; try { ghToken = localStorage.getItem(GH.key) || ''; } catch (x) {}
+async function gh(path, opt = {}) {
+  const r = await fetch(`https://api.github.com/repos/${GH.repo}${path}`, { cache: 'no-store', ...opt,
+    headers: { Authorization: `Bearer ${ghToken}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(opt.headers || {}) } });
+  if (!r.ok) { let m = ''; try { m = (await r.json()).message; } catch (x) {} const e = new Error(m || String(r.status)); e.status = r.status; throw e; }
+  return r;
+}
+const b64bytes = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const b64text = txt => b64bytes(new TextEncoder().encode(txt));
+const unb64 = b => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g, '')), c => c.charCodeAt(0)));
+const EXT = { 'image/webp': 'webp', 'image/gif': 'gif', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/svg+xml': 'svg', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'application/pdf': 'pdf' };
+async function ghUpload(blob, name) {
+  const ext = EXT[blob.type] || ((name || '').match(/\.(\w{2,5})$/) || [, 'bin'])[1].toLowerCase();
+  const path = `media/u/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.${ext}`;
+  try {
+    await gh(`/contents/dist/${path}`, { method: 'PUT', body: JSON.stringify({ message: `Add ${path} from the site editor`, content: b64bytes(new Uint8Array(await blob.arrayBuffer())), branch: GH.branch }) });
+  } catch (e) { toast(e.status === 403 || e.status === 404 ? E('ghNoWrite') : E('failed') + e.message, 7000); throw e; }
+  blobUrls[path] = URL.createObjectURL(blob);
+  return path;
+}
+/* three-way merge, one unit per top-level key and per series: what I changed wins,
+   everything else keeps the newest version from the site */
+function merge3(base, mine, theirs) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const out = JSON.parse(JSON.stringify(theirs)), clash = [];
+  for (const k of new Set([...Object.keys(base), ...Object.keys(mine)])) {
+    if (k === 'series' || k === 'dims' || same(base[k], mine[k])) continue;
+    if (!same(base[k], theirs[k]) && !same(mine[k], theirs[k])) clash.push(k);
+    if (mine[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(mine[k]));
+  }
+  out.dims = Object.assign({}, theirs.dims || {}, mine.dims || {});
+  const find = (L, id) => (L || []).find(x => x.id === id);
+  out.series = out.series || [];
+  for (const id of new Set([...(base.series || []), ...(mine.series || [])].map(x => x.id))) {
+    const b = find(base.series, id), m = find(mine.series, id), t = find(out.series, id);
+    if (same(b, m)) continue;
+    if (!same(b, t) && !same(m, t)) clash.push(t ? t2(t.title) || id : id);
+    const at = out.series.indexOf(t);
+    if (!m) { if (at >= 0) out.series.splice(at, 1); }
+    else if (at >= 0) out.series[at] = JSON.parse(JSON.stringify(m)); else out.series.push(JSON.parse(JSON.stringify(m)));
+  }
+  return { out, clash };
+}
+const t2 = v => v == null ? '' : typeof v === 'string' ? v : (v[lang] || v.en || '');
+let clashArmed = 0;
+async function ghPublish(btn) {
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = E('publishing');
+  const done = () => { btn.disabled = false; btn.textContent = label; };
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const meta = await (await gh(`/contents/${GH.file}?ref=${GH.branch}`)).json();
+      const html = meta.content ? unb64(meta.content) : await (await gh(`/contents/${GH.file}?ref=${GH.branch}`, { headers: { Accept: 'application/vnd.github.raw+json' } })).text();
+      const m = html.match(/(<script id="content" type="application\/json">)([\s\S]*?)(<\/script>)/);
+      if (!m) throw new Error('content block missing');
+      const theirs = JSON.parse(m[2]);
+      const { out, clash } = merge3(JSON.parse(ORIG), C, theirs);
+      if (clash.length && Date.now() - clashArmed > 8000) { clashArmed = Date.now(); toast(E('ghClash').replace('{x}', clash.join('、')), 9000); done(); return; }
+      const json = JSON.stringify(out).replace(/</g, '\\u003c');
+      if (json === m[2]) { toast(E('ghNothing')); finish(json); done(); return; }
+      const next = html.slice(0, m.index + m[1].length) + json + html.slice(m.index + m[1].length + m[2].length);
+      try {
+        await gh(`/contents/${GH.file}`, { method: 'PUT', body: JSON.stringify({ message: 'Update site content from the site editor', content: b64text(next), sha: meta.sha, branch: GH.branch }) });
+      } catch (e) { if (e.status === 409 && !attempt) continue; throw e; }
+      finish(json); toast(E('ghLive'), 7000); done(); return;
+    }
+  } catch (err) {
+    try { localStorage.setItem(DKEY, JSON.stringify({ base: BASE, orig: ORIG, data: JSON.stringify(C) })); } catch (x) {}
+    toast(err.status === 403 || err.status === 404 ? E('ghNoWrite') : E('failed') + (err.message || ''), 8000); done();
+  }
+  function finish(json) {
+    clashArmed = 0; ORIG = json; BASE = hash(ORIG); C = JSON.parse(json); hist.length = 0; dirtyFlag = false;
+    try { localStorage.removeItem(DKEY); } catch (x) {}
+    renderBar(); rerender();
+  }
+}
+async function ghCheck() {
+  const r = await gh('');
+  const j = await r.json();
+  if (j.permissions && j.permissions.push === false) { const e = new Error('nowrite'); e.status = 403; throw e; }
+  return true;
+}
+function ghStart() {
+  caps.github = true; canEdit = true;
+  try { const d = JSON.parse(localStorage.getItem(DKEY) || 'null'); if (d && d.base === BASE && d.data !== ORIG) dirtyFlag = true; } catch (x) {}
+  startEditing();
+}
+function ghSignout() {
+  try { localStorage.removeItem(GH.key); sessionStorage.removeItem('zj-editing'); } catch (x) {}
+  ghToken = ''; caps.github = null; canEdit = LOCAL_EDIT; editing = false; document.body.classList.remove('editing'); rerender();
+}
+function ghAsk() {
+  const d = document.createElement('div'); d.className = 'eask egh';
+  d.innerHTML = `<form><b>${esc(E('ghTitle'))}</b><p>${esc(E('ghText'))}</p><ol>${E('ghSteps')}</ol>
+    <label>${esc(E('ghToken'))}<input type="password" autocomplete="off" spellcheck="false" required></label><p class="err" hidden></p>
+    <div><button type="button" class="ebtn">${E('cancel')}</button><button class="ebtn main">${E('ghEnter')}</button></div></form>`;
+  document.body.appendChild(d);
+  const inp = d.querySelector('input'), err = d.querySelector('.err'), go = d.querySelector('.ebtn.main');
+  inp.focus();
+  d.querySelector('button[type=button]').onclick = () => d.remove();
+  d.addEventListener('click', e => { if (e.target === d) d.remove(); });
+  d.querySelector('form').onsubmit = async ev => {
+    ev.preventDefault(); err.hidden = true; go.disabled = true; go.textContent = E('ghChecking');
+    ghToken = inp.value.trim();
+    try { await ghCheck(); try { localStorage.setItem(GH.key, ghToken); } catch (x) {} d.remove(); ghStart(); }
+    catch (e) { ghToken = ''; err.textContent = e.status === 403 ? E('ghNoWrite') : E('ghBad') + (e.message || ''); err.hidden = false; go.disabled = false; go.textContent = E('ghEnter'); }
+  };
+}
+document.addEventListener('click', async e => {
+  if (!e.target.closest || !e.target.closest('[data-gear]')) return;
+  e.preventDefault();
+  if (canEdit) { startEditing(); return; }
+  if (ghToken) { try { await ghCheck(); ghStart(); return; } catch (x) { if (x.status !== 401) { toast(E('failed') + (x.message || ''), 6000); return; } ghToken = ''; try { localStorage.removeItem(GH.key); } catch (y) {} } }
+  ghAsk();
+});
+
 /* ---------- start ---------- */
 if (LOCAL_EDIT) canEdit = true;
 route();
+if (ghToken) { let again = false; try { again = sessionStorage.getItem('zj-editing') === '1'; } catch (x) {} if (again) ghCheck().then(ghStart, () => {}); }
 (async () => {
   for (let k = 0; k < 50 && !(window.claude && window.claude.use); k++) await new Promise(r => setTimeout(r, 100));
   if (!window.claude || !window.claude.use) return;

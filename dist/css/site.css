@@ -791,3 +791,42 @@ button, select, input { font-family: var(--sans); }
 
 /* All type upright: the site uses one roman voice everywhere (no italics, which were also being synthesised) */
 body, body *, body *::before, body *::after { font-style: normal !important; font-synthesis: none; }
+
+/* ================= Italianno everywhere (OFL, fonts/Italianno-OFL.txt) =================
+   Italianno has a very small x-height (0.27 em), so the face is scaled up to read at
+   body sizes; Chinese falls back to the CJK faces at their normal size. Script letters
+   join, so tracking and all-caps are switched off. The editor keeps a plain sans. */
+@font-face {
+  font-family: "Italianno";
+  src: url("../fonts/Italianno-Regular.woff") format("woff");
+  font-display: swap;
+  size-adjust: 150%;
+  ascent-override: 72%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+}
+:root {
+  --serif: "Italianno", "ZJ Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --sans: "Italianno", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --ui: "Inter", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+body, button, select, input, textarea { font-family: var(--sans); }
+body *:not(#ebar):not(#ebar *):not(.eask):not(.eask *):not(#toast) { letter-spacing: 0 !important; text-transform: none !important; }
+#ebar, #ebar *, #toast, .eask, .eask *, .etb, .etb *, .ebar, .ebar *, .emenu, .emenu *, .epanel, .epanel *,
+.eadd, .eaddsec > button, .elabel, .ecols, .ecols *, .echeck, .ecolors, .ecolors *, .evid > button,
+.erowtxt > button, .item > button[data-a], dl.credits > div > button, .gear { font-family: var(--ui) !important; }
+.foot .gear { margin-left: .6em; padding: 0 .2em; border: 0; background: none; color: inherit; opacity: .38;
+  font-size: 11px; line-height: 1; cursor: pointer; vertical-align: middle; }
+.foot .gear:hover, .foot .gear:focus-visible { opacity: .8; }
+body.editing .foot .gear { display: none; }
+.eask.egh form { max-width: 30rem; }
+.eask.egh p { margin: .2rem 0 .8rem; font-size: 13px; line-height: 1.5; opacity: .85; }
+.eask.egh ol { margin: 0 0 .9rem 1.1rem; padding: 0; font-size: 13px; line-height: 1.55; }
+.eask.egh a { color: inherit; text-decoration: underline; }
+.home-name, .index h1, .s-hero h1, .about-top h1, .row h2,
+.blk-head h2, .feature h2, .end .nextlink b { font-family: var(--serif); }
+/* the script name on Home: letters are no longer masked (the mask cut the swashes), they fade up instead */
+.home-name { line-height: 1.02; }
+.home-name .w { overflow: visible; }
+.home-name i { transform: translateY(18%); opacity: 0; animation-name: riseFade; }
+@keyframes riseFade { to { transform: none; opacity: 1; } }
