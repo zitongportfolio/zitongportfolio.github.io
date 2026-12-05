@@ -401,16 +401,42 @@ function dressBodiceMasks(frames, garment) {
    photograph, so the picture there is the photograph itself, pixel for pixel; between photographs
    each point takes its texture from the nearer, squarer view, which keeps lace, folds and fringe
    sharp instead of cross-dissolving two pictures. Below the hem the wax and lace trail the turn. */
-function turnVD(canvas, imgs, garm) {
+/* landmarks of the tailoring photographs: top of the form, jacket hem (where the matte jacket gives way to the
+   paler satin skirt) and skirt hem, all in photograph rows */
+function suitMarks(d, W, H) {
+  let top = 0; find: for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 128) { top = y; break find; }
+  const prof = new Float32Array(H).fill(NaN), x0 = Math.round(W * .37), x1 = Math.round(W * .63);
+  for (let y = Math.round(H * .35); y < Math.round(H * .85); y++) { let s = 0, n = 0; for (let x = x0; x < x1; x++) { const i = (y * W + x) * 4; if (d[i + 3] > 200) { s += d[i] - d[i + 2]; n++; } } if (n > 20) prof[y] = s / n; }
+  const avg = (a, b) => { let s = 0, n = 0; for (let y = a; y <= b; y++) if (isFinite(prof[y])) { s += prof[y]; n++; } return n ? s / n : NaN; };
+  let J = Math.round(H * .56), best = 0;
+  for (let y = Math.round(H * .45); y < H * .75; y++) { const g = avg(y - 25, y - 5) - avg(y + 5, y + 25); if (g > best) { best = g; J = y; } }
+  const bots = [];
+  for (let x = Math.round(W * .33); x < W * .67; x += 4) for (let y = H - 1; y > J; y--) { const i = (y * W + x) * 4; if (d[i + 3] > 128 && d[i] + d[i + 1] + d[i + 2] > 450) { bots.push(y); break; } }
+  bots.sort((a, b) => a - b);
+  const S = bots.length ? bots[bots.length >> 1] : Math.round(H * .8);
+  return [top, J, Math.max(S, J + 40)];
+}
+function turnVD(canvas, imgs, garm, opt = {}) {
+  const FORM = opt.form !== false, FRINGE = opt.fringe !== false, UNION = !!opt.union, PCT = opt.union ? .005 : .04;
   const gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false });
   if (!gl || imgs.length !== 4) return null;
-  const W = imgs[0].naturalWidth, H = imgs[0].naturalHeight, FX = (W - 1) / 2, DIR = /[?&]dir=-1/.test(location.search) ? -1 : 1;
+  const W = imgs[0].naturalWidth, H = imgs[0].naturalHeight, FX = (W - 1) / 2, DIR = /[?&]dir=-1/.test(location.search) ? -(opt.dir || 1) : (opt.dir || 1);
   if (imgs.some(im => im.naturalWidth !== W || im.naturalHeight !== H)) return null;
   const alphaOf = im => { const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); return x.getImageData(0, 0, W, H).data; };
   /* hems: where the skirt ends in each photograph (the fringe hangs below) */
   const alphas = imgs.map(alphaOf);
   const hems = garm && garm.length === 4 ? garm.map(im => { const d = alphaOf(im), b = []; for (let x = Math.floor(W * .3); x < W * .7; x += 4) for (let y = H - 1; y > H * .55; y--) if (d[(y * W + x) * 4 + 3] > 200) { b.push(y); break; } b.sort((p, q) => p - q); return b.length ? b[b.length >> 1] : H * .76; }) : [H * .76, H * .76, H * .76, H * .76];
-  const hemRow = Math.round(Math.min(...hems) - 30);
+  const hemRow = FRINGE ? Math.round(Math.min(...hems) - 30) : H;
+  /* the photographs were not all taken from the same distance: landmarks (top, and e.g. jacket hem and skirt hem) bring
+     them to one common height scale (canonical rows) for the shell; the picture itself follows the landmarks of the
+     nearest photographs, so at a photographed angle it is exactly that photograph and in between it glides */
+  const kn = imgs.map((im, k) => (opt.marks ? opt.marks(alphas[k], W, H) : [0, H / 2, H - 1]));
+  const knC = [0, 1, 2].map(i => kn.reduce((t, m) => t + m[i], 0) / 4);
+  const sc = kn.map(m => ((m[1] - m[0]) + (m[2] - m[0])) / ((knC[1] - knC[0]) + (knC[2] - knC[0])));
+  canvas.dataset.marks = JSON.stringify({ kn, sc: sc.map(v => +v.toFixed(3)) });
+  const warp = (y, F, T) => y < F[0] ? T[0] + (y - F[0]) : y < F[1] ? T[0] + (y - F[0]) * (T[1] - T[0]) / (F[1] - F[0]) : y < F[2] ? T[1] + (y - F[1]) * (T[2] - T[1]) / (F[2] - F[1]) : T[2] + (y - F[2]) * (T[2] - T[1]) / (F[2] - F[1]);
+  /* a per-row quantity measured in photograph k (photograph pixels), resampled onto canonical rows and scale */
+  const canon = (A, k, scale = true) => { const o = new Float32Array(H).fill(NaN); for (let y = 0; y < H; y++) { const q = Math.round(warp(y, knC, kn[k])); if (q >= 0 && q < H && isFinite(A[q])) o[y] = scale ? A[q] / sc[k] : A[q]; } return o; };
   /* solid extent of each row in each photograph (4th to 96th percentile of the opaque pixels), in shell coordinates:
      u across the front (photographs 0 and 2), v across the side (1 and 3). The shell takes the middle of what the two
      opposite photographs show; anything reaching beyond it lies on the fins. */
@@ -420,16 +446,54 @@ function turnVD(canvas, imgs, garm) {
       const xs = []; const o = y * W * 4;
       for (let x = 0; x < W; x++) if (d[o + x * 4 + 3] > 128) xs.push(x);
       if (xs.length < 3) continue;
-      const l = sg * (xs[Math.floor(xs.length * .04)] - FX), r = sg * (xs[Math.ceil(xs.length * .96) - 1] - FX);
+      const l = sg * (xs[Math.floor(xs.length * PCT)] - FX), r = sg * (xs[Math.ceil(xs.length * (1 - PCT)) - 1] - FX);
       lo[y] = Math.min(l, r); hi[y] = Math.max(l, r);
     }
-    return [lo, hi];
+    return [canon(lo, k), canon(hi, k)];
   });
   const both = (a, b, f) => { const o = new Float32Array(H); for (let y = 0; y < H; y++) o[y] = isFinite(a[y]) && isFinite(b[y]) ? f(a[y], b[y]) : isFinite(a[y]) ? a[y] : b[y]; return o; };
   const smooth = (A, sg) => { const o = new Float32Array(H), r = Math.ceil(sg * 3); for (let y = 0; y < H; y++) { let s = 0, w = 0; for (let k = -r; k <= r; k++) { const q = y + k; if (q < 0 || q >= H || !isFinite(A[q])) continue; const g = Math.exp(-k * k / (2 * sg * sg)); s += A[q] * g; w += g; } o[y] = w ? s / w : NaN; } return o; };
-  const avg = (a, b) => (a + b) / 2;
-  const U0 = smooth(both(ext[0][0], ext[2][0], avg), 6), U1 = smooth(both(ext[0][1], ext[2][1], avg), 6);
-  const V0 = smooth(both(ext[1][0], ext[3][0], avg), 6), V1 = smooth(both(ext[1][1], ext[3][1], avg), 6);
+  const avg = (a, b) => (a + b) / 2, lo2 = UNION ? Math.min : avg, hi2 = UNION ? Math.max : avg;
+  const U0 = smooth(both(ext[0][0], ext[2][0], lo2), 6), U1 = smooth(both(ext[0][1], ext[2][1], hi2), 6);
+  const V0 = smooth(both(ext[1][0], ext[3][0], lo2), 6), V1 = smooth(both(ext[1][1], ext[3][1], hi2), 6);
+  /* arms: where the front and back photographs show a sleeve apart from the body (three runs across a row), the
+     sleeve is a round tube of its own; up to the shoulder it is carried on at the same width */
+  const armL = [new Float32Array(H).fill(NaN), new Float32Array(H).fill(NaN)], armR = [new Float32Array(H).fill(NaN), new Float32Array(H).fill(NaN)];
+  if (opt.arms) {
+    const per = [0, 2].map(k => {
+      const d = alphas[k], sg = k < 2 ? 1 : -1, lc = new Float32Array(H).fill(NaN), lr = new Float32Array(H).fill(NaN), rc = new Float32Array(H).fill(NaN), rr = new Float32Array(H).fill(NaN);
+      for (let y = 0; y < H; y++) {
+        const runs = []; let st = -1; const o = y * W * 4;
+        for (let x = 0; x <= W; x++) { const on = x < W && d[o + x * 4 + 3] > 128; if (on && st < 0) st = x; if (!on && st >= 0) { if (x - st > 3) runs.push([st, x - 1]); st = -1; } }
+        if (runs.length < 3) continue;
+        const a = runs[0], z = runs[runs.length - 1], wa = a[1] - a[0], wz = z[1] - z[0];
+        if (wa < 30 || wa > 170 || wz < 30 || wz > 170) continue;
+        const ca = sg * ((a[0] + a[1]) / 2 - FX), cz = sg * ((z[0] + z[1]) / 2 - FX);
+        const [L, Rr] = ca < cz ? [[ca, wa / 2], [cz, wz / 2]] : [[cz, wz / 2], [ca, wa / 2]];
+        lc[y] = L[0]; lr[y] = L[1]; rc[y] = Rr[0]; rr[y] = Rr[1];
+      }
+      return [canon(lc, k), canon(lr, k), canon(rc, k), canon(rr, k)];
+    });
+    const comb = i => both(per[0][i], per[1][i], (p, q) => (p + q) / 2);
+    const LC = comb(0), LR = comb(1), RC = comb(2), RRr = comb(3);
+    /* the first unbroken stretch of rows with both sleeves apart (small gaps allowed), above the jacket hem */
+    const lim = opt.marks ? knC[1] : H;
+    let y0 = -1, y1 = -1; for (let y = 0; y < lim; y++) if (isFinite(LC[y]) && isFinite(RC[y])) { if (y0 < 0) y0 = y; else if (y - y1 > 25) break; y1 = y; }
+    if (y0 >= 0 && y1 - y0 > 60) {
+      let shoulder = y0; for (let y = 0; y < y0; y++) if (isFinite(U0[y]) && (U1[y] - U0[y]) / 2 > 150) { shoulder = y; break; }
+      const mean = (A, a, b2) => { let s = 0, n = 0; for (let y = a; y <= b2; y++) if (isFinite(A[y])) { s += A[y]; n++; } return n ? s / n : NaN; };
+      const rL = mean(LR, y0, y1), rR = mean(RRr, y0, y1), n = Math.min(80, y1 - y0);
+      const sL = (mean(LC, y0 + n - 10, y0 + n) - mean(LC, y0, y0 + 10)) / n, sR = (mean(RC, y0 + n - 10, y0 + n) - mean(RC, y0, y0 + 10)) / n;
+      const cL0 = mean(LC, y0, y0 + 10), cR0 = mean(RC, y0, y0 + 10);
+      for (let y = shoulder; y <= y1; y++) {
+        let lc = isFinite(LC[y]) ? LC[y] : cL0 + sL * (y - y0), rc = isFinite(RC[y]) ? RC[y] : cR0 + sR * (y - y0);
+        /* the sleeve keeps inside what the photographs show on that row */
+        if (isFinite(U0[y])) { lc = Math.max(lc, U0[y] + rL); rc = Math.min(rc, U1[y] - rR); }
+        armL[0][y] = lc; armL[1][y] = rL; armR[0][y] = rc; armR[1][y] = rR;
+      }
+      for (const A of [armL[0], armR[0]]) { const sm = smooth(A, 6); for (let y = 0; y < H; y++) if (isFinite(A[y])) A[y] = sm[y]; }
+    }
+  }
   /* the core shell: the neck and skirt from their outlines, the dress form (with the fitted bodice) also kept within
      its measured profile, and below the hem the hem itself, from which the wax and lace hang */
   const M = 6, F0 = 560, F1 = 680;
@@ -439,11 +503,13 @@ function turnVD(canvas, imgs, garm) {
     let u0 = U0[yy], u1 = U1[yy], v0 = V0[yy], v1 = V1[yy];
     if (!(isFinite(u0) && isFinite(u1) && u1 - u0 > 4)) { u0 = -1; u1 = 1; }
     if (!(isFinite(v0) && isFinite(v1) && v1 - v0 > 4)) { v0 = (u0 - u1) / 2; v1 = (u1 - u0) / 2; }
-    if (y >= 140 && y < F1) {
+    if (FORM && y >= 140 && y < F1) {
       const f = formProfile(y), w = y < F0 ? 1 : 1 - (y - F0) / (F1 - F0), e = w * w * (3 - 2 * w), big = 4000 * (1 - e);
       u0 = Math.max(u0, -(f[0] + M) - big); u1 = Math.min(u1, f[0] + M + big); v0 = Math.max(v0, -(f[2] + M) - big); v1 = Math.min(v1, f[1] + M + big);
       if (u1 - u0 < 4) { const c = (u0 + u1) / 2; u0 = c - 2; u1 = c + 2; } if (v1 - v0 < 4) { const c = (v0 + v1) / 2; v0 = c - 2; v1 = c + 2; }
     }
+    /* with sleeves of their own, the body reaches just into each sleeve */
+    if (isFinite(armL[0][y])) { u0 = Math.max(u0, armL[0][y] + armL[1][y] * .4); u1 = Math.min(u1, armR[0][y] - armR[1][y] * .4); if (u1 - u0 < 8) { const c = (u0 + u1) / 2; u0 = c - 4; u1 = c + 4; } }
     const cu = (u0 + u1) / 2, A = (u1 - u0) / 2, cv = Math.min(v1 - 1, Math.max(v0 + 1, 0)), Bf = v1 - cv, Bb = cv - v0;
     core.set([cu, cv, A, Bf, Bb], y * 5);
   }
@@ -451,18 +517,21 @@ function turnVD(canvas, imgs, garm) {
      It sits at the middle, so it gets its own small shell instead of being painted round the hem. */
   const dark = (d, i) => d[i + 3] > 200 && d[i] + d[i + 1] + d[i + 2] < 300;
   let PT = H;
-  alphas.forEach(d => { for (let y = hemRow; y < H; y++) { let n = 0; const o = y * W * 4; for (let x = Math.round(FX - 220); x < FX + 220; x++) if (dark(d, o + x * 4)) n++; if (n > 120) { PT = Math.min(PT, y); break; } } });
-  PT = Math.max(PT - 60, hemRow);
+  const pileFrom = FRINGE ? hemRow : Math.round(H * .6);
+  alphas.forEach((d, k) => { for (let y = pileFrom; y < H; y++) { let n = 0; const o = y * W * 4; for (let x = Math.round(FX - 220); x < FX + 220; x++) if (dark(d, o + x * 4)) n++; if (n > 120) { PT = Math.min(PT, Math.round(warp(y, kn[k], knC))); break; } } });
+  PT = Math.max(PT - 60, pileFrom);
   /* its extent: the dark base and film, 3rd to 97th percentile per row, in shell coordinates */
   const pl = [new Float32Array(H).fill(1e9), new Float32Array(H).fill(-1e9), new Float32Array(H).fill(1e9), new Float32Array(H).fill(-1e9)];
   alphas.forEach((d, k) => {
-    const ax = k & 1, sg = (k < 2 ? 1 : -1) * (ax ? DIR : 1);
-    for (let y = PT; y < H; y++) {
+    const ax = k & 1, sg = (k < 2 ? 1 : -1) * (ax ? DIR : 1), lo = new Float32Array(H).fill(NaN), hi = new Float32Array(H).fill(NaN);
+    for (let y = 0; y < H; y++) {
       const xs = []; const o = y * W * 4; for (let x = 0; x < W; x++) if (dark(d, o + x * 4)) xs.push(x);
       if (xs.length < 12) continue;
       const l = sg * (xs[Math.floor(xs.length * .03)] - FX), r = sg * (xs[Math.ceil(xs.length * .97) - 1] - FX);
-      pl[2 * ax][y] = Math.min(pl[2 * ax][y], l, r); pl[2 * ax + 1][y] = Math.max(pl[2 * ax + 1][y], l, r);
+      lo[y] = Math.min(l, r); hi[y] = Math.max(l, r);
     }
+    const L = canon(lo, k), Hh = canon(hi, k);
+    for (let y = PT; y < H; y++) if (isFinite(L[y])) { pl[2 * ax][y] = Math.min(pl[2 * ax][y], L[y]); pl[2 * ax + 1][y] = Math.max(pl[2 * ax + 1][y], Hh[y]); }
   });
   const pile = new Float32Array(H * 4).fill(-1);
   for (let y = PT; y < H; y++) {
@@ -483,21 +552,26 @@ function turnVD(canvas, imgs, garm) {
   });
   /* nothing in any photograph reaches further from the axis than this on a row, at any angle */
   const reach = new Float32Array(H).fill(-1);
-  alphas.forEach(d => { for (let y = 0; y < H; y++) { const o = y * W * 4; let l = -1, r = -1; for (let x = 0; x < W; x++) if (d[o + x * 4 + 3] > 0) { l = x; break; } if (l < 0) continue; for (let x = W - 1; x >= l; x--) if (d[o + x * 4 + 3] > 0) { r = x; break; } reach[y] = Math.max(reach[y], FX - l, r - FX) + 2; } });
+  alphas.forEach((d, k) => { const rr = new Float32Array(H).fill(NaN); for (let y = 0; y < H; y++) { const o = y * W * 4; let l = -1, r = -1; for (let x = 0; x < W; x++) if (d[o + x * 4 + 3] > 0) { l = x; break; } if (l < 0) continue; for (let x = W - 1; x >= l; x--) if (d[o + x * 4 + 3] > 0) { r = x; break; } rr[y] = Math.max(FX - l, r - FX) + 2; } const c = canon(rr, k); for (let y = 0; y < H; y++) if (isFinite(c[y])) reach[y] = Math.max(reach[y], c[y] + 2); });
   const enc = v => { const q = Math.max(0, Math.min(65535, Math.round((v + 2048) * 16))); return [q >> 8, q & 255]; };
-  const hl = new Uint8Array(H * 5 * 4);
+  const hl = new Uint8Array(H * 8 * 4);
   for (let y = 0; y < H; y++) {
     const [cu, cv, A, Bf, Bb] = core.subarray(y * 5, y * 5 + 5);
     hl.set([...enc(cu), ...enc(A)], y * 4); hl.set([...enc(cv), ...enc(Bf)], (H + y) * 4); hl.set([...enc(Bb), ...enc(reach[y])], (2 * H + y) * 4);
     const [pu, pa, pv, pb] = pile.subarray(y * 4, y * 4 + 4);
     hl.set([...enc(pu), ...enc(pa)], (3 * H + y) * 4); hl.set([...enc(pv), ...enc(pb)], (4 * H + y) * 4);
+    const al = isFinite(armL[0][y]), cvA = core[y * 5 + 1];
+    hl.set([...enc(al ? armL[0][y] : 0), ...enc(al ? armL[1][y] : -1)], (5 * H + y) * 4); hl.set([...enc(al ? armR[0][y] : 0), ...enc(al ? armR[1][y] : -1)], (6 * H + y) * 4); hl.set([...enc(cvA), ...enc(cvA)], (7 * H + y) * 4);
   }
   const vs = 'attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}';
   const fs = `precision highp float;varying vec2 uv;
-  uniform sampler2D p0,p1,p2,p3,hl,ib;uniform float ang,hem,lag1,lag2,flare,tm;
+  uniform sampler2D p0,p1,p2,p3,hl,ib;uniform float ang,hem,lag1,lag2,flare,tm,SV;uniform vec3 K0,K1,K2,K3,KC,KV;uniform vec4 SC;
   const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX.toFixed(1)},DIR=${DIR}.,PT=${PT}.;
   float dec(vec2 v){return (v.x*255.*256.+v.y*255.)/16.;}
-  vec2 row(float y,float r){vec4 t=texture2D(hl,vec2((clamp(floor(y),0.,H-1.)+.5)/H,(r+.5)/5.));return vec2(dec(t.rg)-2048.,dec(t.ba)-2048.);}
+  vec2 row(float y,float r){vec4 t=texture2D(hl,vec2((clamp(floor(y),0.,H-1.)+.5)/H,(r+.5)/8.));return vec2(dec(t.rg)-2048.,dec(t.ba)-2048.);}
+  float warp(float y,vec3 F,vec3 T){return y<F.x?T.x+(y-F.x):y<F.y?T.x+(y-F.x)*(T.y-T.x)/(F.y-F.x):y<F.z?T.y+(y-F.y)*(T.z-T.y)/(F.z-F.y):T.z+(y-F.z)*(T.z-T.y)/(F.z-F.y);}
+  vec3 knot(float k){return k<.5?K0:k<1.5?K1:k<2.5?K2:K3;}
+  float scl(float k){return k<.5?SC.x:k<1.5?SC.y:k<2.5?SC.z:SC.w;}
   vec4 photo(sampler2D T,vec2 q){return texture2D(T,q/vec2(W,H))*step(0.,q.x)*step(q.x,W);}
   /* layer: 0 the dress (shell and fins), 1 the plastic-wrapped base. A photograph pixel of the other layer counts as empty here. */
   vec4 pileS;bool hasPile;float gS;
@@ -507,6 +581,14 @@ function turnVD(canvas, imgs, garm) {
    else{float sg=(k<1.5?1.:-1.)*DIR;lo=sg>0.?pileS.z-pileS.w:-(pileS.z+pileS.w);hi=sg>0.?pileS.z+pileS.w:-(pileS.z-pileS.w);}
    if(sx<lo||sx>hi||c.a<.04)return false;
    vec3 rgb=c.rgb/c.a*255.;return !(rgb.r-rgb.b>14.&&(rgb.r+rgb.g+rgb.b)/3.>120.);}
+  vec4 armS,gTo;float gCv;
+  /* does the body or a sleeve stand between P and a photograph (direction dk)? Only where there are sleeves. */
+  bool through(vec2 o,vec2 d,vec2 c,vec2 r){vec2 inv=1./r,oo=(o-c)*inv,dd=d*inv;float qa=dot(dd,dd),qb=2.*dot(oo,dd),qc=dot(oo,oo)-1.,disc=qb*qb-4.*qa*qc;
+   return disc>0.&&(-qb+sqrt(disc))/(2.*qa)>0.&&qc>0.;}
+  bool blocked(vec2 P,vec2 dk){if(armS.y<=1.&&armS.w<=1.)return false;vec2 o=P+dk*3.;
+   if(through(o,dk,gTo.xy,gTo.zw))return true;
+   if(armS.y>1.&&through(o,dk,vec2(armS.x,gCv),vec2(armS.y)))return true;
+   if(armS.w>1.&&through(o,dk,vec2(armS.z,gCv),vec2(armS.w)))return true;return false;}
   /* one photograph's view of a point P (shell coordinates); fin: 0 on a shell, 1 front/back fin, 2 side fin */
   void take(sampler2D T,float k,vec2 P,vec2 n,float y,float th,float fin,float layer,out vec4 col,out float w){
    col=vec4(0.);w=0.;
@@ -514,9 +596,9 @@ function turnVD(canvas, imgs, garm) {
    float c=cos(th-tk);                                            /* how close the view is to this photograph */
    if(c<=0.)return;
    if(fin>0.){if(abs(fin-1.-mod(k,2.))>.5)return;w=pow(c,1.5);}  /* a fin is seen by the two photographs it faces */
-   else{float nz=dot(n,vec2(-sk,ck));if(nz<-.02)return;w=pow(c,1.5)*(pow(max(nz,0.),5.)+.0005);}
+   else{float nz=dot(n,vec2(-sk,ck));if(nz<-.02)return;if(c<.999&&blocked(P,vec2(-sk,ck)))return;w=pow(c,1.5)*(pow(max(nz,0.),5.)+.0005);}
    /* the base is loose film that was not in the same place in every photograph: it is shown where it was photographed and cross-fades */
-   float sx=layer>.5?gS:dot(P,vec2(ck,sk));vec2 q=vec2(FX+sx,y);col=photo(T,q);
+   float sx=layer>.5?gS:dot(P,vec2(ck,sk));vec2 q=vec2(FX+scl(k)*sx,warp(y,KC,knot(k)));col=photo(T,q);
    if(isPile(col,sx,k)!=(layer>.5))col=vec4(0.);
    float inner=dot(texture2D(ib,q/vec2(W,H)),vec4(k<.5?1.:0.,abs(k-1.)<.5?1.:0.,abs(k-2.)<.5?1.:0.,k>2.5?1.:0.));
    w*=.03+.97*smoothstep(.45,.95,inner);}
@@ -533,11 +615,12 @@ function turnVD(canvas, imgs, garm) {
    return m.a>1e-4?vec4(m.rgb/m.a*a,a):vec4(0.);}
   bool hitE(vec2 o,vec2 dv,vec2 c,vec2 r,out float t){vec2 inv=1./r,oo=(o-c)*inv,dd=dv*inv;
    float qa=dot(dd,dd),qb=2.*dot(oo,dd),qc=dot(oo,oo)-1.,disc=qb*qb-4.*qa*qc;if(disc<0.)return false;t=(-qb+sqrt(disc))/(2.*qa);return true;}
-  float inside(vec2 P,vec2 c,float A,float Bf,float Bb){vec2 q=(P-c)/vec2(A,P.y>=c.y?Bf:Bb);return dot(q,q);}
-  void main(){float x=uv.x*W,y=uv.y*H;
+  float inside(vec2 P,vec2 c,float A,float Bf,float Bb){vec2 q=(P-c)/vec2(A,P.y>=c.y?Bf:Bb);float e=dot(q,q);
+   if(armS.y>1.)e=min(e,dot(P-vec2(armS.x,c.y),P-vec2(armS.x,c.y))/(armS.y*armS.y));if(armS.w>1.)e=min(e,dot(P-vec2(armS.z,c.y),P-vec2(armS.z,c.y))/(armS.w*armS.w));return e;}
+  void main(){float x=uv.x*W,y=warp(uv.y*H,KV,KC),s=(x-FX)/SV;
    vec2 r0=row(y,0.),r1=row(y,1.),r2=row(y,2.);
    float cu=r0.x,A=r0.y,cv=r1.x,Bf=r1.y,Bb=r2.x;
-   if(abs(x-FX)>r2.y){gl_FragColor=vec4(0.);return;}
+   if(abs(s)>r2.y){gl_FragColor=vec4(0.);return;}
    pileS=vec4(row(y,3.),row(y,4.));hasPile=y>=PT&&pileS.y>0.;
    if(A<=0.){gl_FragColor=vec4(0.);return;}
    vec2 C=vec2(cu,cv);
@@ -545,12 +628,16 @@ function turnVD(canvas, imgs, garm) {
    float d=clamp((y-hem)/380.,0.,1.3),p=pow(d,1.4);
    float th=ang+mix(lag1,lag2,clamp(d,0.,1.))*p*.9;
    vec2 a=vec2(cos(th),sin(th)),dv=vec2(-sin(th),cos(th));
-   float s=x-FX;vec2 o=s*a;gS=s;
+   vec2 o=s*a;gS=s;
    /* surfaces along the ray: the shell, the front/back fin and the side fin (fins only outside the shell), and the base */
    float tc=-1e9,tv=-1e9,tu=-1e9,tp=-1e9,t;vec2 Pc,nc,Pp;
    if(hitE(o,dv,C,vec2(A,Bf),t)){vec2 q=o+t*dv;if(q.y>=cv){tc=t;Pc=q;}}
    if(hitE(o,dv,C,vec2(A,Bb),t)){vec2 q=o+t*dv;if(q.y<cv&&t>tc){tc=t;Pc=q;}}
    if(tc>-1e8)nc=normalize((Pc-C)/(Pc.y>=cv?vec2(A*A,Bf*Bf):vec2(A*A,Bb*Bb)));
+   /* sleeves: round tubes beside the body */
+   vec2 aL=row(y,5.),aR=row(y,6.),av=row(y,7.);armS=vec4(aL,aR);gCv=cv;gTo=vec4(cu,cv,A,.5*(Bf+Bb));vec2 CL=vec2(aL.x,av.x),CR=vec2(aR.x,av.y);
+   if(aL.y>1.&&hitE(o,dv,CL,vec2(aL.y),t)&&t>tc){tc=t;Pc=o+t*dv;nc=normalize(Pc-CL);}
+   if(aR.y>1.&&hitE(o,dv,CR,vec2(aR.y),t)&&t>tc){tc=t;Pc=o+t*dv;nc=normalize(Pc-CR);}
    if(abs(dv.y)>1e-3){t=(cv-o.y)/dv.y;if(inside(o+t*dv,C,A,Bf,Bb)>1.)tv=t;}
    if(abs(dv.x)>1e-3){t=(cu-o.x)/dv.x;if(inside(o+t*dv,C,A,Bf,Bb)>1.)tu=t;}
    if(hasPile&&hitE(o,dv,pileS.xz,pileS.yw,t)){tp=t;Pp=o+t*dv;}
@@ -580,7 +667,7 @@ function turnVD(canvas, imgs, garm) {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !data);
     if (data) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
     return t; };
-  const pT = imgs.map(im => tex(im)), hT = tex(null, H, 5, hl), iT = tex(null, W, H, interior);
+  const pT = imgs.map(im => tex(im)), hT = tex(null, H, 8, hl), iT = tex(null, W, H, interior);
   ['p0', 'p1', 'p2', 'p3', 'hl', 'ib'].forEach((k, i) => gl.uniform1i(U(k), i));
   const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   const lp = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
@@ -594,12 +681,15 @@ function turnVD(canvas, imgs, garm) {
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, hT);
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, iT);
     const u = (k, v) => gl.uniform1f(U(k), v);
-    u('ang', ff * Math.PI / 2); u('hem', hems[i0] + (hems[i1] - hems[i0]) * e);
+    u('ang', DIR * ff * Math.PI / 2); u('hem', FRINGE ? hems[i0] + (hems[i1] - hems[i0]) * e : 1e5);
+    const kv = [0, 1, 2].map(i => kn[i0][i] + (kn[i1][i] - kn[i0][i]) * e);
+    [kn[0], kn[1], kn[2], kn[3], knC, kv].forEach((m, i) => gl.uniform3f(U(['K0', 'K1', 'K2', 'K3', 'KC', 'KV'][i]), m[0], m[1], m[2]));
+    gl.uniform4f(U('SC'), sc[0], sc[1], sc[2], sc[3]); u('SV', sc[i0] + (sc[i1] - sc[i0]) * e);
     u('lag1', ph.lag1 || 0); u('lag2', ph.lag2 || 0); u('flare', ph.flare || 0); u('tm', ph.time || 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
-  draw.physics = true; draw.photoAngles = true; canvas.dataset.renderer = 'photo-projection';
+  draw.physics = FRINGE; draw.photoAngles = true; canvas.dataset.renderer = 'photo-projection';
   return draw;
 }
 
@@ -2173,7 +2263,8 @@ function startTurn(el, angles) {
       if (!gl && li.every(Boolean) && lower.strands && gOk) { try { gl = turnGL3(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
       if (!gl && li.every(Boolean)) { try { gl = turnGL2(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
     }
-    if (studio) { try { gl = suitGL(canvas, imgs); } catch (err) { console.warn(err); } }
+    if (studio && !/[?&]renderer=suit/.test(location.search)) { try { gl = turnVD(canvas, imgs, null, { form: false, fringe: false, dir: -1, marks: suitMarks, union: true, arms: true }); } catch (err) { console.warn(err); gl = null; } }
+    if (studio && !gl) { try { gl = suitGL(canvas, imgs); } catch (err) { console.warn(err); } }
     if (!gl) { try { gl = turnGL(canvas, imgs, bases, el.hasAttribute('data-nostand')); } catch (e) { gl = null; } }
     if (gl) { el.classList.add('gl-on'); draw(); }
   });
