@@ -1541,6 +1541,11 @@ function suitGL(canvas, photos) {
     }
     return guide;
   }));
+  /* each photograph shows the hem at its own height (the side photographs sit lower); the skirt keeps one length all the way round:
+     the front photograph's, with each photograph's own hem line moved up or down to it */
+  const hemLevel = satinEdges.map((points,k)=>{ const a=2*points[0][0], b=2*points[points.length-1][0]; let s=0,n=0;
+    for(let x=a;x<=b;x++){ s+=measuredHems[k][x]; n++; } return s/Math.max(1,n); });
+  const hemShift = hemLevel.map(v=>v-hemLevel[0]);
   const satinStart = [833,904,868,875]; // first unobstructed row below each jacket
   const satinLast = [1113,1138,1122,1175]; // last full-width row above the hem folds
   const satinBottom = 2*Math.max(...satinEdges.flat().map(p=>p[1]));
@@ -1726,6 +1731,7 @@ function suitGL(canvas, photos) {
    float sum=w.x+w.y;
    return vec4((a.rgb*w.x+b.rgb*w.y)/max(.001,sum),1.)*(coverage*sum);
   }
+  float hemShift(float k){vec4 s=vec4(${hemShift.map(v=>v.toFixed(1)).join(',')});return k<.5?s.x:k<1.5?s.y:k<2.5?s.z:s.w;}
   vec4 satinLayer(float y,float x){
    if(y<585.)return vec4(0.);
    float quarter=mod(ang/(PI*.5),4.),ka=floor(quarter),kb=mod(ka+1.,4.);
@@ -1759,7 +1765,8 @@ function suitGL(canvas, photos) {
    vec2 edgeA=row(20.+ka,xa),edgeB=row(20.+kb,xb);
    float jacket=mix(edgeA.x,edgeB.x,blend);
 
-   float bottom=mix(edgeA.y,edgeB.y,blend);
+   vec2 shift=vec2(hemShift(ka),hemShift(kb));
+   float bottom=mix(edgeA.y-shift.x,edgeB.y-shift.y,blend);
    float coverage=clamp(radius-abs(x-mid)+.5,0.,1.)*(1.-smoothstep(bottom-3.,bottom-.5,y));
    if(coverage<=0.)return vec4(0.);
    float h=clamp((y-jacket)/max(1.,bottom-jacket),0.,1.);
@@ -1781,7 +1788,10 @@ function suitGL(canvas, photos) {
    vec2 directEdge=vec2(row(20.+ka,x).x,row(20.+kb,x).x);
    measured*=smoothstep(directEdge+2.,directEdge+10.,vec2(y));
    sampleX=mix(sampleX,vec2(x),measured);
-   sy=mix(sy,vec2(y),measured);
+   /* at a photographed angle the photograph's own pixels, stretched or eased so its hem lands on the common hem */
+   vec2 ownHem=vec2(row(20.+ka,x).y,row(20.+kb,x).y)-shift;
+   vec2 own=vec2(y)+shift*clamp((vec2(y)-directEdge)/max(ownHem-directEdge,vec2(1.)),0.,1.);
+   sy=mix(sy,own,measured);
    xa=sampleX.x;xb=sampleX.y;
    vec4 ca=view(ka,vec2(xa/W,sy.x/H)),cb=view(kb,vec2(xb/W,sy.y/H));
    // Soft moving join around the circumference. At each camera its own
