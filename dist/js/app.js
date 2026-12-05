@@ -455,7 +455,9 @@ function turnVD(canvas, imgs, garm, opt = {}) {
   const smooth = (A, sg) => { const o = new Float32Array(H), r = Math.ceil(sg * 3); for (let y = 0; y < H; y++) { let s = 0, w = 0; for (let k = -r; k <= r; k++) { const q = y + k; if (q < 0 || q >= H || !isFinite(A[q])) continue; const g = Math.exp(-k * k / (2 * sg * sg)); s += A[q] * g; w += g; } o[y] = w ? s / w : NaN; } return o; };
   const avg = (a, b) => (a + b) / 2, lo2 = UNION ? Math.min : avg, hi2 = UNION ? Math.max : avg;
   const U0 = smooth(both(ext[0][0], ext[2][0], lo2), 6), U1 = smooth(both(ext[0][1], ext[2][1], hi2), 6);
-  const V0 = smooth(both(ext[1][0], ext[3][0], lo2), 6), V1 = smooth(both(ext[1][1], ext[3][1], hi2), 6);
+  let V0 = smooth(both(ext[1][0], ext[3][0], lo2), 6), V1 = smooth(both(ext[1][1], ext[3][1], hi2), 6);
+  /* front and back depth of the shell exchanged (the tailoring form: its front and back volume were the wrong way round) */
+  if (opt.swapDepth) { const a = V0.map(v => -v), b = V1.map(v => -v); V0 = b; V1 = a; }
   /* arms: where the front and back photographs show a sleeve apart from the body (three runs across a row), the
      sleeve is a round tube of its own; up to the shoulder it is carried on at the same width */
   const armL = [new Float32Array(H).fill(NaN), new Float32Array(H).fill(NaN)], armR = [new Float32Array(H).fill(NaN), new Float32Array(H).fill(NaN)];
@@ -2263,7 +2265,7 @@ function startTurn(el, angles) {
       if (!gl && li.every(Boolean) && lower.strands && gOk) { try { gl = turnGL3(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
       if (!gl && li.every(Boolean)) { try { gl = turnGL2(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
     }
-    if (studio && !/[?&]renderer=suit/.test(location.search)) { try { gl = turnVD(canvas, imgs, null, { form: false, fringe: false, dir: -1, marks: suitMarks, union: true, arms: true }); } catch (err) { console.warn(err); gl = null; } }
+    if (studio && !/[?&]renderer=suit/.test(location.search)) { try { gl = turnVD(canvas, imgs, null, { form: false, fringe: false, dir: -1, marks: suitMarks, union: true, arms: true, swapDepth: true }); } catch (err) { console.warn(err); gl = null; } }
     if (studio && !gl) { try { gl = suitGL(canvas, imgs); } catch (err) { console.warn(err); } }
     if (!gl) { try { gl = turnGL(canvas, imgs, bases, el.hasAttribute('data-nostand')); } catch (e) { gl = null; } }
     if (gl) { el.classList.add('gl-on'); draw(); }
