@@ -236,8 +236,8 @@ function renderHome() {
       ${tx('ui.role', 'div', 'role')}
       ${tx('ui.tagline', 'div', 'tag')}
     </div>
+    <a class="btn fill home-cta" href="${link('collections')}">${esc(ui('viewAll'))} →</a>
     <div class="home-right">
-      <a class="btn fill" href="${link('collections')}">${esc(ui('viewAll'))} →</a>
       <a class="btn" href="${link('about')}">${esc(ui('about'))} · ${esc(ui('resumeShort'))}</a>
     </div>
   </section>
