@@ -2951,12 +2951,17 @@ function restoreScroll(y) {
   requestAnimationFrame(() => requestAnimationFrame(go));
 }
 function canonicalizeHash() {
+  // A trailing # is present in href even though Location.hash is empty.
+  if (!location.hash && location.href.endsWith('#')) {
+    history.replaceState(history.state, '', location.href.slice(0, -1));
+    return false;
+  }
   if (!location.hash) return false;
   const r = parse();
   navigate(link(r.name, r.lang || 'en'), true);
   return true;
 }
-addEventListener('hashchange', canonicalizeHash);
+addEventListener('hashchange', () => { if (!canonicalizeHash()) route(); });
 
 /* =====================================================================
    EDITOR — visible only to people who can edit this artifact (the owner),
