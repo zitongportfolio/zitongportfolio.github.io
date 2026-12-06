@@ -868,12 +868,15 @@ body {
 @media (min-width: 761px) {
   .home-right .btn.fill { display: none; }
   .home-right .btn { font-size: 1.25rem; padding: 1rem 2.1rem; gap: .6em; }
-  .home-arrow { display: flex; align-items: center; justify-content: center; position: absolute; z-index: 6;
-    right: clamp(18px, 2.2vw, 40px); top: 50%; transform: translateY(-50%);
-    width: clamp(4.5rem, 5.6vw, 6rem); aspect-ratio: 1; border-radius: 50%;
-    border: 1px solid rgba(244,236,232,.4); color: rgba(244,236,232,.85);
-    transition: background .3s, border-color .3s, color .3s; }
-  .home-arrow svg { width: 52%; height: auto; transition: transform .35s var(--ease); }
-  .home-arrow:hover, .home-arrow:focus-visible { background: rgba(244,236,232,.1); border-color: rgba(244,236,232,.85); color: var(--cream); }
-  .home-arrow:hover svg, .home-arrow:focus-visible svg { transform: translateX(5px); }
+  /* no ring: a long hairline arrow with drawn, curving barbs, drifting gently towards the collections */
+  .home-arrow { display: block; position: absolute; z-index: 6; right: clamp(18px, 2.4vw, 44px); top: 50%;
+    transform: translateY(-50%); width: clamp(9.5rem, 14vw, 16rem); padding: 1.6rem 0; color: rgba(244,236,232,.85);
+    transition: color .35s; }
+  .home-arrow svg { display: block; width: 100%; height: auto; overflow: visible; animation: arrowDrift 3.6s ease-in-out infinite; }
+  .home-arrow .shaft { fill: currentColor; }
+  .home-arrow .tail, .home-arrow .barb { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .home-arrow:hover, .home-arrow:focus-visible { color: var(--cream); }
+  .home-arrow:hover svg, .home-arrow:focus-visible svg { animation: none; transform: translateX(10px); transition: transform .45s var(--ease); }
 }
+@keyframes arrowDrift { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(7px); } }
+@media (prefers-reduced-motion: reduce) { .home-arrow svg { animation: none; } }
