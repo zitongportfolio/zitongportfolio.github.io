@@ -43,14 +43,22 @@ const sp = s => 'series.' + C.series.indexOf(s);
 const collections = () => C.series.filter(s => s.kind === 'collection').sort((a, b) => b.sort - a.sort);
 const extras = () => C.series.filter(s => s.kind !== 'collection').sort((a, b) => b.sort - a.sort);
 const resumeHref = () => (C.resume && (C.resume[lang] || C.resume.en)) || '';
-const link = r => {
-  const name = !r ? 'home' : (r.startsWith('c/') ? r.slice(2) : r);
-  if (lang === 'en') return name === 'home' ? '#' : '#' + name;
-  return '#' + name + '-' + lang;
-};
+// GitHub Pages serves an entry document for each portfolio route.
+const pathRoutes = location.hostname === 'zitongportfolio.github.io' || document.querySelector('base[data-portfolio-routes]') !== null;
+const entryPath = location.pathname;
+function link(r, locale = lang) {
+  const name = r ? r.replace(/^c\//, '') : 'home';
+  const slug = locale === 'en' ? (name === 'home' ? '' : name) : name + '-' + locale;
+  if (pathRoutes) return slug ? '/' + encodeURIComponent(slug) + '/' : '/';
+  return entryPath + (slug ? '?page=' + encodeURIComponent(slug) : '');
+}
 function parse() {
-  const h = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
-  const m = h.match(/^(.*?)(?:-(en|zh|es|fr|it))?$/);
+  let slug = new URLSearchParams(location.search).get('page') || '';
+  try {
+    if (location.hash) slug = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
+    else if (pathRoutes) slug = decodeURIComponent(location.pathname.replace(/^\/+|\/+$/g, ''));
+  } catch {}
+  const m = slug.replace(/^c\//, '').match(/^(.*?)(?:-(en|zh|es|fr|it))?$/);
   const name = (m && m[1]) || 'home', lg = m && m[2] ? m[2] : null;
   let parts = [];
   if (name === 'collections' || name === 'about') parts = [name];
@@ -92,12 +100,12 @@ function renderNav(route) {
   const on = c => c ? ' class="on"' : '';
   const ex = extras();
   nav.innerHTML = `
-    <a class="brand" href="${link('')}">${esc(C.name)}</a>
+    <a class="brand" data-route href="${link('')}">${esc(C.name)}</a>
     <button class="menu-btn" aria-expanded="false">${esc(ui('menu'))}</button>
     <div class="links">
-      <a href="${link('collections')}"${on(cur === 'collections' || (cur === 'c' && byId(curId) && byId(curId).kind === 'collection'))}>${esc(ui('collections'))}</a>
-      ${ex.map(s => `<a href="${link('c/' + s.id)}"${on(curId === s.id)}>${esc(t(s.title))}</a>`).join('')}
-      <a href="${link('about')}"${on(cur === 'about')}>${esc(ui('about'))}</a>
+      <a data-route href="${link('collections')}"${on(cur === 'collections' || (cur === 'c' && byId(curId) && byId(curId).kind === 'collection'))}>${esc(ui('collections'))}</a>
+      ${ex.map(s => `<a data-route href="${link('c/' + s.id)}"${on(curId === s.id)}>${esc(t(s.title))}</a>`).join('')}
+      <a data-route href="${link('about')}"${on(cur === 'about')}>${esc(ui('about'))}</a>
       <div class="langs" role="group" aria-label="Language">${C.langs.map(([k, n]) => `<button data-lang="${k}" class="${k === lang ? 'on' : ''}" lang="${k}">${n}</button>`).join('')}</div>
     </div>`;
   const mb = nav.querySelector('.menu-btn');
@@ -112,8 +120,7 @@ function switchLang(l) {
   const H = document.documentElement.scrollHeight;
   keepScroll = H ? scrollY / H : 0;
   const r = parse();
-  const nh = l === 'en' ? (r.name === 'home' ? '#' : '#' + r.name) : '#' + r.name + '-' + l;
-  if (location.hash === nh || (nh === '#' && location.hash === '')) route(); else location.hash = nh;
+  navigate(link(r.name, l));
 }
 
 /* résumé download: artifact frames block <a download>, so use the downloads capability when present */
@@ -228,20 +235,20 @@ function renderHome() {
     <div class="turn" id="turn"${H.stand === false ? ' data-nostand' : ''}${(H.lower || []).length ? ` data-lower='${esc(JSON.stringify({ src: H.lower.map(big), garment: (H.garment || []).map(big), strands: !!H.strands, angles: H.lowerAngles || H.lower.map((_, i) => i * frames.length / H.lower.length) }))}'` : ''} role="img" aria-label="${esc(ui('dressCap'))}">
       <div class="floor"></div>
       <div class="stage">${frames.map((k, i) => `<img src="${esc(big(k))}" alt="" ${i ? '' : 'fetchpriority="high"'} crossorigin="anonymous">`).join('')}<canvas class="gl" aria-hidden="true"></canvas></div>
-      <a class="angle" href="${link('c/' + (H.link || 'solstiss'))}"><b></b><span>${esc(ui('dressCap'))}</span></a>
+      <a class="angle" data-route href="${link('c/' + (H.link || 'solstiss'))}"><b></b><span>${esc(ui('dressCap'))}</span></a>
     </div>
     <div class="hints"><span>↔ ${esc(ui('dressHint'))}</span><span>✥ ${esc(ui('galleryHint'))}</span></div>
     <div class="home-left">
       ${tx('ui.role', 'div', 'role')}
       ${tx('ui.tagline', 'div', 'tag')}
     </div>
-    <a class="home-arrow" href="${link('collections')}" aria-label="${esc(ui('viewAll'))}" title="${esc(ui('viewAll'))}"><svg viewBox="0 0 200 64" aria-hidden="true">
+    <a class="home-arrow" data-route href="${link('collections')}" aria-label="${esc(ui('viewAll'))}" title="${esc(ui('viewAll'))}"><svg viewBox="0 0 200 64" aria-hidden="true">
       <path class="shaft" d="M4 32.1C55 31.8 118 31 178 30.9L178 33.1C118 33 55 32.35 4 32.4Z"/>
       <path class="barb" d="M197 32C185.5 24.8 175 14.8 166.5 2.5M197 32C185.5 39.2 175 49.2 166.5 61.5"/>
     </svg></a>
     <div class="home-right">
-      <a class="btn fill" href="${link('collections')}">${esc(ui('viewAll'))} →</a>
-      <a class="btn" href="${link('about')}">${esc(ui('about'))}</a>
+      <a class="btn fill" data-route href="${link('collections')}">${esc(ui('viewAll'))} →</a>
+      <a class="btn" data-route href="${link('about')}">${esc(ui('about'))}</a>
     </div>
   </section>
   ${editing ? `<section class="blk epanel"><h3>${E('frames')}</h3><div class="egrid frames">${frames.map((k, i) => eimg('home.frames.' + i, ['Front', 'Right', 'Back', 'Left'][i] || '')).join('')}</div>
@@ -254,7 +261,7 @@ function startVoid(el) {
   const items = (C.gallery || []).map(([k, sid], i) => {
     const s = byId(sid);
     const a = document.createElement('a');
-    a.className = 'vcard'; a.href = s ? link('c/' + sid) : link('collections');
+    a.className = 'vcard'; a.dataset.route = ''; a.href = s ? link('c/' + sid) : link('collections');
     a.innerHTML = `${sprite(k, s ? t(s.title) : '')}<span>${esc(s ? t(s.title) : '')}</span>`;
     el.appendChild(a);
     const yaw = (i * 137.508) % 360, pitch = (((i * 0.618034) % 1) - 0.5) * 56, dist = 0.78 + ((i * 0.381966) % 1) * 0.5;
@@ -2517,12 +2524,12 @@ function renderIndex() {
         ${t(s.materials) ? `<dl><dt>${esc(ui('materials'))}</dt><dd>${esc(t(s.materials))}</dd></dl>` : ''}
         <span class="go">${esc(ui('view'))} <em>→</em></span>
       </div>`;
-    if (!editing) return `<a class="row rv" href="${link('c/' + s.id)}">${inner}</a>`;
-    return `<div class="row erow" data-sp="${p}">${tb([`<a href="${link('c/' + s.id)}">${E('open')} ↗</a>`, B('sup', '↑', `aria-label="${E('up')}"`), B('sdn', '↓', `aria-label="${E('down')}"`)])}${inner}
+    if (!editing) return `<a class="row rv" data-route href="${link('c/' + s.id)}">${inner}</a>`;
+    return `<div class="row erow" data-sp="${p}">${tb([`<a data-route href="${link('c/' + s.id)}">${E('open')} ↗</a>`, B('sup', '↑', `aria-label="${E('up')}"`), B('sdn', '↓', `aria-label="${E('down')}"`)])}${inner}
       <div class="ecover">${eimg(p + '.cover', E('cover'))}</div></div>`;
   }).join('');
   const minis = extras().map(s => `
-    <a href="${link('c/' + s.id)}" class="rv">${s.cover ? `<img src="${esc(thumb(s.cover))}" alt="" loading="lazy">` : '<span class="empty"></span>'}
+    <a data-route href="${link('c/' + s.id)}" class="rv">${s.cover ? `<img src="${esc(thumb(s.cover))}" alt="" loading="lazy">` : '<span class="empty"></span>'}
       <div><div class="kick">${esc(t(s.season))}</div><h4>${esc(t(s.title))}</h4><p>${esc(t(s.intro))}</p></div></a>`).join('');
   app.innerHTML = `<section class="index">
     ${tx('ui.collections', 'h1', 'rv')}
@@ -2623,8 +2630,8 @@ function renderSeries(id) {
   const order = [...collections(), ...extras()];
   const nx = order[(order.indexOf(s) + 1) % order.length];
   html += `<section class="end">
-      <a class="nextlink" href="${link('c/' + nx.id)}"><span>${esc(ui('nextCollection'))} →</span><b>${esc(t(nx.title))}</b></a>
-      <div class="cta"><p>${esc(ui('lookingFor'))}</p><a class="btn" href="${link('collections')}">← ${esc(ui('back'))}</a></div>
+      <a class="nextlink" data-route href="${link('c/' + nx.id)}"><span>${esc(ui('nextCollection'))} →</span><b>${esc(t(nx.title))}</b></a>
+      <div class="cta"><p>${esc(ui('lookingFor'))}</p><a class="btn" data-route href="${link('collections')}">← ${esc(ui('back'))}</a></div>
     </section>${foot()}</article>`;
   app.innerHTML = html;
   bindFigures();
@@ -2875,7 +2882,7 @@ function renderAbout() {
       <div class="rv"><h2>${esc(ui('software'))}</h2>${tx('about.software', 'p')}<h2 style="margin-top:4vh">${esc(ui('languages'))}</h2>${tx('about.langs', 'p')}</div>
     </div></section>
     <section class="end">
-      <div class="cta"><a class="btn" href="${link('collections')}">${esc(ui('viewAll'))} →</a></div></section>
+      <div class="cta"><a class="btn" data-route href="${link('collections')}">${esc(ui('viewAll'))} →</a></div></section>
     ${foot(true)}</article>`;
   bindFigures();
 }
@@ -2887,7 +2894,7 @@ function route() {
   const r = parse();
   let stored = null; try { stored = localStorage.getItem('zj-lang'); } catch (e) {}
   if (LANGS.includes(r.lang)) { lang = r.lang; try { localStorage.setItem('zj-lang', lang); } catch (e) {} }
-  else if (!routeInit && stored && stored !== 'en' && LANGS.includes(stored)) { routeInit = true; location.replace('#' + r.name + '-' + stored); return; }
+  else if (!routeInit && stored && stored !== 'en' && LANGS.includes(stored)) { routeInit = true; navigate(link(r.name, stored), true); return; }
   else { lang = 'en'; try { localStorage.setItem('zj-lang', 'en'); } catch (e) {} }
   routeInit = true;
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
@@ -2902,7 +2909,7 @@ function route() {
   document.title = `${C.name} — ${p0 === 'c' && byId(p1) ? t(byId(p1).title) : (p0 === 'collections' ? ui('collections') : p0 === 'about' ? ui('about') : ui('role'))}`;
   if (editing) bindEditor();
   renderBar();
-  const backTo = performance.now() - linkNav > 1000 ? scrollPos[hkey(location.hash)] : 0; linkNav = 0;
+  const backTo = performance.now() - linkNav > 1000 ? scrollPos[routeKey()] : 0; linkNav = 0;
   if (keepScroll != null) { const k = keepScroll; keepScroll = null; requestAnimationFrame(() => requestAnimationFrame(() => scrollTo(0, k > 1 ? k : k * document.documentElement.scrollHeight))); }
   else if (backTo) { scrollTo(0, 0); restoreScroll(backTo); }
   else scrollTo(0, 0);
@@ -2911,17 +2918,45 @@ function route() {
 function onScrollNav() { const home = !parse().parts[0]; nav.classList.toggle('solid', !home && scrollY > 30); }
 addEventListener('scroll', onScrollNav, { passive: true });
 /* back/forward returns to where the visitor was on that page; following a link still starts at the top */
-const scrollPos = {}, hkey = h => h && h !== '#' ? h : '#';
-let linkNav = 0;
+const scrollPos = {};
+const routeKey = () => location.pathname + location.search;
+let previousRoute = routeKey(), linkNav = 0;
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
-document.addEventListener('click', e => { if (!e.defaultPrevented && e.target.closest && e.target.closest('a[href^="#"]')) linkNav = performance.now(); });
-addEventListener('hashchange', e => { scrollPos[hkey(new URL(e.oldURL).hash)] = scrollY; });
+function navigate(href, replace = false) {
+  scrollPos[previousRoute] = scrollY;
+  const next = new URL(href, location.href);
+  for (const [name, value] of new URLSearchParams(location.search)) {
+    if (name !== 'page' && !next.searchParams.has(name)) next.searchParams.set(name, value);
+  }
+  if (replace || next.href !== location.href) history[replace ? 'replaceState' : 'pushState'](null, '', next);
+  previousRoute = routeKey();
+  linkNav = performance.now();
+  route();
+}
+document.addEventListener('click', e => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest('a[data-route]');
+  if (!a || a.target || a.hasAttribute('download')) return;
+  e.preventDefault();
+  navigate(a.href);
+});
+addEventListener('popstate', () => {
+  scrollPos[previousRoute] = scrollY;
+  previousRoute = routeKey();
+  route();
+});
 function restoreScroll(y) {
   const t0 = performance.now();
   const go = () => { scrollTo(0, y); if (Math.abs(scrollY - y) > 2 && performance.now() - t0 < 1500) setTimeout(go, 100); }; // waits for images that set the page height
   requestAnimationFrame(() => requestAnimationFrame(go));
 }
-addEventListener('hashchange', route);
+function canonicalizeHash() {
+  if (!location.hash) return false;
+  const r = parse();
+  navigate(link(r.name, r.lang || 'en'), true);
+  return true;
+}
+addEventListener('hashchange', canonicalizeHash);
 
 /* =====================================================================
    EDITOR — visible only to people who can edit this artifact (the owner),
@@ -3244,7 +3279,7 @@ async function onEditClick(e) {
       if (!o) return; mutate(() => { const x = s.sort; s.sort = o.sort; o.sort = x; if (s.sort === o.sort) s.sort += a === 'sup' ? 1 : -1; });
       break;
     }
-    case 'sdel': twice(btn, () => { const s = getP(btn.dataset.sp); snapshot(); C.series.splice(C.series.indexOf(s), 1); C.gallery = (C.gallery || []).filter(g => g[1] !== s.id); dirty(); location.hash = link('collections'); }); break;
+    case 'sdel': twice(btn, () => { const s = getP(btn.dataset.sp); snapshot(); C.series.splice(C.series.indexOf(s), 1); C.gallery = (C.gallery || []).filter(g => g[1] !== s.id); dirty(); navigate(link('collections')); }); break;
     case 'snew': {
       const kind = btn.dataset.kind;
       const name = await ask(E('name'));
@@ -3255,7 +3290,7 @@ async function onEditClick(e) {
       const sorts = C.series.map(s => s.sort || 0);
       snapshot();
       C.series.push({ id, kind, sort: Math.max(0, ...sorts) + 1, title: { en: name, [lang]: name }, season: { en: '' }, theme: { bg: '#f4ece8', fg: '#221a1c', muted: '#7a6a6d', accent: '#783f4d', panel: '#ebe1dd' }, cover: '', hero: '', intro: { en: '' }, materials: { en: '' }, blocks: [NEWBLK.grid()], sphere: [], credits: [] });
-      dirty(); location.hash = link('c/' + id);
+      dirty(); navigate(link('c/' + id));
       break;
     }
     case 'cv': {
@@ -3404,7 +3439,7 @@ document.addEventListener('click', async e => {
 
 /* ---------- start ---------- */
 if (LOCAL_EDIT) canEdit = true;
-route();
+if (!canonicalizeHash()) route();
 if (ghToken) { let again = false; try { again = sessionStorage.getItem('zj-editing') === '1'; } catch (x) {} if (again) ghCheck().then(ghStart, () => {}); }
 (async () => {
   for (let k = 0; k < 50 && !(window.claude && window.claude.use); k++) await new Promise(r => setTimeout(r, 100));
