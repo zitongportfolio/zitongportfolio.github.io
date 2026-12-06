@@ -830,3 +830,34 @@ body.editing .foot .gear { display: none; }
 .home-name .w { overflow: visible; }
 .home-name i { transform: translateY(18%); opacity: 0; animation-name: riseFade; }
 @keyframes riseFade { to { transform: none; opacity: 1; } }
+
+/* Portfolio typography. The body family uses the actual italic outlines. */
+@font-face {
+  font-family: "Baskervville Prose";
+  src: url("../fonts/Baskervville-Italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  --prose: "Baskervville Prose", "ZJ Serif SC", "Songti SC", Georgia, serif;
+}
+body {
+  font-family: var(--prose);
+}
+:where(h1, h2, h3, h4, h5, h6),
+.nav, .nav a, .nav button, .home-name small,
+.kick, .tag, .role, .row dt, .mat b, .facts dt, .credits dt,
+.feat b, .journey .turnlabel, .turn .angle, .end .nextlink span {
+  font-family: var(--serif);
+  font-style: normal;
+}
+:where(main, footer) p, .index-lead, .txt, .turnnote, .notes p,
+.about-top .bio, .credits dd, .row dd, .facts dd, .row .sub, .s-hero .sub,
+.mood .fig figcaption, footer.foot .mail {
+  font-family: var(--prose);
+  font-style: normal;
+}
+:where(main, footer) p {
+  line-height: 1.6;
+}
