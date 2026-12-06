@@ -861,3 +861,11 @@ body {
 :where(main, footer) p {
   line-height: 1.6;
 }
+
+/* Home: the two buttons at the lower right, larger */
+.home-right { gap: .8rem; }
+.home-right .btn { font-size: 1.25rem; padding: 1rem 2.1rem; gap: .6em; }
+@media (max-width: 760px) {
+  .home-right { gap: .6rem; }
+  .home-right .btn { font-size: 1.05rem; padding: .8rem 1.4rem; }
+}
