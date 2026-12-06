@@ -2569,11 +2569,12 @@ function renderSeries(id) {
       </div>
     </section>`;
   if (editing) html += seriesPanel(s, p);
+  /* Construction: the suit in the round comes first, before the photographed sections */
+  if (id === 'studio' && !editing) html += tailoringSection();
   s.blocks.forEach((b, j) => {
     if (editing) html += addSecBtn(p, j);
     html += block(b, s, `${p}.blocks.${j}`);
   });
-  if (id === 'studio' && !editing) html += tailoringSection();
   if (editing) html += addSecBtn(p, s.blocks.length);
   const sphTitle = s.sphereTitle ? p + '.sphereTitle' : 'ui.process';
   if (editing) html += `<section class="blk"><div class="blk-head">${tx(p + '.sphereTitle', 'h2', '', t(C.ui.process))}<p>${E('sphere')}</p></div>${elist(p + '.sphere', 'key', [], 'small')}</section>`;
