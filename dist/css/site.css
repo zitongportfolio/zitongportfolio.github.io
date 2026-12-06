@@ -880,3 +880,7 @@ body {
 }
 @keyframes arrowDrift { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(7px); } }
 @media (prefers-reduced-motion: reduce) { .home-arrow svg { animation: none; } }
+
+/* Collections: the "Selected as one of five candidates" badge, larger */
+.badge { font-size: 1.05rem; padding: .28em .95em; margin-left: .7em; vertical-align: .05em; }
+@media (max-width: 760px) { .badge { font-size: .95rem; } }
