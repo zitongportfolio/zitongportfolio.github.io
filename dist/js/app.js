@@ -682,6 +682,16 @@ function turnVD(canvas, imgs, garm, opt = {}) {
    }
    float sx=layer>.5?gS:dot(P,vec2(ck,sk));vec2 q=vec2(FX+scl(k)*sx,warp(y,KC,knot(k)));col=photo(T,q);
    if(isPile(col,sx,k)!=(layer>.5))col=vec4(0.);
+   ${opt.level ? `if(layer<.5){
+    // Fade out the unmatched side-view tip around the shared satin hem.
+    // The front photograph underneath still owns the stand.
+    float between=abs(sin(2.*ang));
+    float hemEnd=KC.z+mix(34.,11.,between);
+    float grey=dot(col.rgb,vec3(.299,.587,.114))/max(col.a,.001);
+    float cloth=smoothstep(.19,.38,grey);
+    col*=mix(1.,cloth,smoothstep(KC.z-24.,KC.z-5.,y));
+    col*=1.-between*smoothstep(hemEnd-4.,hemEnd+4.,y);
+   }` : ''}
    float inner=dot(texture2D(ib,q/vec2(W,H)),vec4(k<.5?1.:0.,abs(k-1.)<.5?1.:0.,abs(k-2.)<.5?1.:0.,k>2.5?1.:0.));
    w*=.03+.97*smoothstep(.45,.95,inner);}
   /* colour is the weighted mean of what the photographs saw; coverage leans towards the more solid of the photographs
@@ -760,11 +770,27 @@ function turnVD(canvas, imgs, garm, opt = {}) {
    /* where both paint, each picture moves towards the other along the measured flow (floating textures): the same
       fold, seam and hem of the two photographs meet, so the hand-over from one to the other is smooth and in register */
    vec2 fab=flowBoth(FLI.x*2.,uv),fba=flowBoth(FLI.x*2.+1.,uv);
-   gOnly=kA;gCset=0.;vec4 a=render(uv-wB*fab);float ca=gConf;
-   gOnly=kB;gCset=0.;vec4 b=render(uv-wA*fba);float cb=gConf;
+   // At the shoulder and lapel, a newly exposed edge has no matching
+   // pixels in the other view. Reject inconsistent motion on that edge.
+   vec2 size=vec2(W,H);
+   float errorA=length((fab+flowBoth(FLI.x*2.+1.,uv+fab))*size);
+   float errorB=length((fba+flowBoth(FLI.x*2.,uv+fba))*size);
+   float interior=smoothstep(.015,.20,min(wA,wB));
+   float reliable=interior*(1.-smoothstep(2.,13.,max(errorA,errorB)));
+   float limit=mix(8.,20.,smoothstep(KC.x+440.,KC.y,uv.y*H));
+   fab*=min(1.,limit/max(.01,length(fab*size)))*reliable;
+   fba*=min(1.,limit/max(.01,length(fba*size)))*reliable;
+   gOnly=kA;gCset=0.;gConf=0.;vec4 a=render(uv-wB*fab);float ca=gConf;
+   gOnly=kB;gCset=0.;gConf=0.;vec4 b=render(uv-wA*fba);float cb=gConf;
    float wa=wA*(ca+1e-3),wb=wB*(cb+1e-3),ws=wa+wb;
    vec4 m=(wa*a+wb*b)/ws;float wm=max(wa,wb)*.3,am=max(wa>=wm?a.a:0.,wb>=wm?b.a:0.),al=mix(m.a,am,.6);
-   gl_FragColor=m.a>1e-4?vec4(m.rgb/m.a*al,al):vec4(0.);
+   // Keep the skirt cut and stand on the unwarped coverage. Flow can
+   // register fabric detail without pulling the cut-out past its edge.
+   float safe=smoothstep(.65,.98,min(base.a,min(a.a,b.a)));
+   float hemBand=smoothstep(KC.z-115.,KC.z-26.,uv.y*H);
+   float useFlow=reliable*mix(.35+.65*safe,safe,hemBand);
+   vec4 registered=m.a>1e-4?vec4(m.rgb/m.a*al,al):base;
+   gl_FragColor=mix(base,registered,useFlow);
    ${opt.flowDbg === 3 ? 'gl_FragColor=vec4(wA,wB,0.,1.);' : opt.flowDbg === 4 ? 'gl_FragColor=vec4(.5+fab*vec2(W,H)/80.,0.,1.);' : ''}}`;
   const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
   const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr);
