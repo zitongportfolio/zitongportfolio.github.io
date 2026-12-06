@@ -2720,7 +2720,7 @@ function block(b, s, bp) {
       const items = b.items.map(i => [i[0], i[1]]); const g = group(items);
       return wrap(head(b, bp) + `<div class="journey">${b.items.map((it, i) => `
           <figure class="fig rv ${i === b.turn ? 'turnpt' : ''}" data-g="${g}" data-i="${i}">
-            ${i === b.turn ? `<span class="turnlabel">${esc(t(b.turnLabel))}</span>` : ''}
+            ${i === b.turn && t(b.turnLabel) ? `<span class="turnlabel">${esc(t(b.turnLabel))}</span>` : ''}
             <div class="ph"><img src="${esc(big(it[0]))}" alt="${esc(t(it[1]))}" loading="lazy"></div>
             <div class="stage">${esc(t(it[1]))}</div><figcaption>${esc(t(it[2]))}</figcaption>
           </figure>`).join('')}</div>${t(b.turnNote) ? `<p class="turnnote rv">${esc(t(b.turnNote))}</p>` : ''}`);
