@@ -2825,9 +2825,7 @@ function renderAbout() {
         <div class="role">${esc(ui('role'))} · ${esc(ui('based'))}</div>
         <h1>${esc(C.name.split(' ')[0])}<br>${esc(C.name.split(' ').slice(1).join(' '))}</h1>
         ${tx('about.intro', 'p', 'bio', E('body'))}
-        <div class="acts">
-          ${editing ? `${B('cv', E('cv'))}${tx('email', 'span', 'btn', E('email'))}` : `<a class="btn" href="mailto:${esc(C.email)}">${esc(C.email)}</a>`}
-        </div>
+        ${editing ? `<div class="acts">${B('cv', E('cv'))}${tx('email', 'span', 'btn', E('email'))}</div>` : ''}
         ${tx('ui.lookingFor', 'p', 'mat look')}
       </div>
       ${editing || A.image ? `<div class="pic">${editing ? eimg('about.image', '') : `<img src="${esc(big(A.image))}" alt="${esc(C.name)}">`}</div>` : ''}
@@ -2839,7 +2837,7 @@ function renderAbout() {
       <div class="rv"><h2>${esc(ui('skills'))}</h2>${tx('about.skills', 'p')}</div>
       <div class="rv"><h2>${esc(ui('software'))}</h2>${tx('about.software', 'p')}<h2 style="margin-top:4vh">${esc(ui('languages'))}</h2>${tx('about.langs', 'p')}</div>
     </div></section>
-    <section class="end"><div><span class="kick" style="color:var(--muted)">${esc(ui('contact'))}</span><a class="nextlink" href="mailto:${esc(C.email)}"><b style="font-size:clamp(26px,3.4vw,52px)">${esc(C.email)}</b></a></div>
+    <section class="end">
       <div class="cta"><a class="btn" href="${link('collections')}">${esc(ui('viewAll'))} →</a></div></section>
     ${foot(true)}</article>`;
   bindFigures();
