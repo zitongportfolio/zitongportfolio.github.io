@@ -300,10 +300,11 @@ function startVoid(el) {
   el.addEventListener('pointerdown', down);
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up); // a touch taken over by the browser (scroll, pinch) no longer leaves the gallery stuck
   el.addEventListener('click', e => { if (moved > 8) { e.preventDefault(); e.stopPropagation(); } }, true);
   el.addEventListener('dragstart', e => e.preventDefault());
   el.addEventListener('wheel', e => { if (!compactGallery.matches && Math.abs(e.deltaX) > Math.abs(e.deltaY)) { vy += e.deltaX * 0.0004; e.preventDefault(); } }, { passive: false });
-  cleanup.push(() => { cancelAnimationFrame(raf); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); });
+  cleanup.push(() => { cancelAnimationFrame(raf); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); });
 }
 
 /* 360° turn. Four photographed views are re-projected onto a rotating cylinder in a
@@ -2398,9 +2399,42 @@ function startTurn(el, angles) {
     }
     draw(); raf = requestAnimationFrame(loop);
   }
-  const ready = () => Promise.all(imgs.map(im => im.complete && im.naturalWidth ? Promise.resolve() : new Promise(r => { im.onload = r; im.onerror = r; }))) ;
-  if (canvas && n >= 2) ready().then(async () => {
+  /* resolves on load or error; a frame that had already failed counts as done (it used to wait forever) */
+  const ready = () => Promise.all(imgs.map(im => im.complete ? Promise.resolve() : new Promise(r => { im.onload = r; im.onerror = r; })));
+  /* a frame that failed to load shows the nearest frame that did, and the viewer keeps to the plain cross-fade */
+  const patchMissing = async () => {
+    const ok = imgs.map(im => im.naturalWidth > 0);
+    if (ok.every(Boolean) || !ok.some(Boolean)) return false;
+    imgs.forEach((im, i) => { if (ok[i]) return; for (let d = 1; d < n; d++) { const j = ok[(i + d) % n] ? (i + d) % n : ok[(i - d + n) % n] ? (i - d + n) % n : -1; if (j >= 0) { im.src = imgs[j].src; break; } } });
+    await ready(); return true;
+  };
+  /* home: only the dress itself turns the dress; the empty parts of its box pass the drag to the floating gallery behind */
+  const scene = el.id === 'turn' && document.getElementById('void');
+  let masks = null; const MS = 8;
+  const buildMasks = () => { try {
+    const W = imgs[0].naturalWidth, H = imgs[0].naturalHeight, mw = Math.ceil(W / MS), mh = Math.ceil(H / MS), R = 4;
+    const c = document.createElement('canvas'); c.width = mw; c.height = mh; const x = c.getContext('2d', { willReadFrequently: true });
+    masks = imgs.map(im => {
+      x.clearRect(0, 0, mw, mh); x.drawImage(im, 0, 0, mw, mh); const d = x.getImageData(0, 0, mw, mh).data;
+      const m = new Uint8Array(mw * mh), h = new Uint8Array(mw * mh);
+      for (let y = 0; y < mh; y++) for (let k = 0; k < mw; k++) if (d[(y * mw + k) * 4 + 3] > 10) for (let j = Math.max(0, k - R); j <= Math.min(mw - 1, k + R); j++) h[y * mw + j] = 1;
+      for (let y = 0; y < mh; y++) for (let k = 0; k < mw; k++) if (h[y * mw + k]) for (let j = Math.max(0, y - R); j <= Math.min(mh - 1, y + R); j++) m[j * mw + k] = 1;
+      return m;
+    });
+    masks.w = mw; masks.h = mh;
+  } catch (e) { masks = null; } };
+  const onDress = (cx, cy) => {
+    if (!masks) return true;
+    const r = el.getBoundingClientRect(), iw = imgs[0].naturalWidth, ih = imgs[0].naturalHeight, s = Math.min(r.width / iw, r.height / ih);
+    const u = Math.floor((cx - (r.left + (r.width - iw * s) / 2)) / s / MS), v = Math.floor((cy - (r.bottom - ih * s)) / s / MS);
+    if (u < 0 || v < 0 || u >= masks.w || v >= masks.h) return false;
+    const f = ((a % n) + n) % n, i0 = Math.floor(f) % n, i1 = (i0 + 1) % n;
+    return !!(masks[i0][v * masks.w + u] || masks[i1][v * masks.w + u]);
+  };
+  if (n >= 2) ready().then(async () => {
     if (!el.isConnected) return;
+    if (await patchMissing() || !canvas) { draw(); return; }
+    if (scene) buildMasks();
     const baseSrc = imgs.map(im => /\/dress-\d\.webp(\?|$)/.test(im.src) ? im.src.replace(/dress-(\d)\.webp/, 'dress-base-$1.webp') : null);
     const loadImg = src => new Promise(r => { if (!src) return r(null); const b = new Image(); b.crossOrigin = 'anonymous'; b.onload = () => r(b); b.onerror = () => r(null); b.src = src; });
     const bases = await Promise.all(baseSrc.map(loadImg));
@@ -2448,8 +2482,11 @@ function startTurn(el, angles) {
     if (!gl) { try { gl = turnGL(canvas, imgs, bases, el.hasAttribute('data-nostand')); } catch (e) { gl = null; } }
     if (gl) { el.classList.add('gl-on'); draw(); }
   });
-  el.addEventListener('pointerdown', e => { if (e.target.closest('a, button')) return; e.stopPropagation(); transition=null; drag = { x: e.clientX, a, lx: e.clientX, time: performance.now() }; idle = 0; vel = 0; el.setPointerCapture(e.pointerId); el.classList.add('drag'); });
-  el.addEventListener('pointermove', e => { if (!drag) return; a = drag.a - (e.clientX - drag.x) / 160; const now = performance.now();
+  el.addEventListener('pointerdown', e => { if (e.target.closest('a, button')) return;
+    if (scene && !drag && !onDress(e.clientX, e.clientY)) { scene.dispatchEvent(new PointerEvent('pointerdown', e)); return; }
+    e.stopPropagation(); transition=null; drag = { x: e.clientX, a, lx: e.clientX, time: performance.now() }; idle = 0; vel = 0; el.setPointerCapture(e.pointerId); el.classList.add('drag'); });
+  el.addEventListener('pointermove', e => { if (scene && !drag && e.pointerType === 'mouse') el.style.cursor = scene.classList.contains('drag') ? 'grabbing' : onDress(e.clientX, e.clientY) ? '' : 'grab';
+    if (!drag) return; a = drag.a - (e.clientX - drag.x) / 160; const now = performance.now();
     vel = Math.max(-3, Math.min(3, -(e.clientX - drag.lx) / 160 / Math.max(.012, (now - drag.time) / 1000)));
     drag.time = now; drag.lx = e.clientX; });
   const end = () => { drag = null; idle = 0; el.classList.remove('drag'); };
@@ -2771,9 +2808,9 @@ function startSphere(el, keys) {
   el.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY }; moved = 0; el.classList.add('drag'); });
   const mv = e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; moved += Math.abs(dx) + Math.abs(dy); drag = { x: e.clientX, y: e.clientY }; vy = dx * 0.006; vx = dy * 0.004; ry += vy; rx += vx; };
   const up = () => { drag = null; el.classList.remove('drag'); };
-  window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+  window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up); // scroll/pinch no longer leaves it stuck
   raf = requestAnimationFrame(frame);
-  cleanup.push(() => { cancelAnimationFrame(raf); vis.disconnect(); window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); });
+  cleanup.push(() => { cancelAnimationFrame(raf); vis.disconnect(); window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); });
 }
 
 function startGradient(th) {
@@ -2865,12 +2902,25 @@ function route() {
   document.title = `${C.name} — ${p0 === 'c' && byId(p1) ? t(byId(p1).title) : (p0 === 'collections' ? ui('collections') : p0 === 'about' ? ui('about') : ui('role'))}`;
   if (editing) bindEditor();
   renderBar();
+  const backTo = performance.now() - linkNav > 1000 ? scrollPos[hkey(location.hash)] : 0; linkNav = 0;
   if (keepScroll != null) { const k = keepScroll; keepScroll = null; requestAnimationFrame(() => requestAnimationFrame(() => scrollTo(0, k > 1 ? k : k * document.documentElement.scrollHeight))); }
+  else if (backTo) { scrollTo(0, 0); restoreScroll(backTo); }
   else scrollTo(0, 0);
   onScrollNav();
 }
 function onScrollNav() { const home = !parse().parts[0]; nav.classList.toggle('solid', !home && scrollY > 30); }
 addEventListener('scroll', onScrollNav, { passive: true });
+/* back/forward returns to where the visitor was on that page; following a link still starts at the top */
+const scrollPos = {}, hkey = h => h && h !== '#' ? h : '#';
+let linkNav = 0;
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+document.addEventListener('click', e => { if (!e.defaultPrevented && e.target.closest && e.target.closest('a[href^="#"]')) linkNav = performance.now(); });
+addEventListener('hashchange', e => { scrollPos[hkey(new URL(e.oldURL).hash)] = scrollY; });
+function restoreScroll(y) {
+  const t0 = performance.now();
+  const go = () => { scrollTo(0, y); if (Math.abs(scrollY - y) > 2 && performance.now() - t0 < 1500) setTimeout(go, 100); }; // waits for images that set the page height
+  requestAnimationFrame(() => requestAnimationFrame(go));
+}
 addEventListener('hashchange', route);
 
 /* =====================================================================
