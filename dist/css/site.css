@@ -868,13 +868,13 @@ body {
 @media (min-width: 761px) {
   .home-right .btn.fill { display: none; }
   .home-right .btn { font-size: 1.25rem; padding: 1rem 2.1rem; gap: .6em; }
-  /* no ring: a long hairline arrow with drawn, curving barbs, drifting gently towards the collections */
+  /* no ring: a long tapering hairline arrow with curving barbs, drifting gently towards the collections */
   .home-arrow { display: block; position: absolute; z-index: 6; right: clamp(18px, 2.4vw, 44px); top: 50%;
     transform: translateY(-50%); width: clamp(9.5rem, 14vw, 16rem); padding: 1.6rem 0; color: rgba(244,236,232,.85);
     transition: color .35s; }
   .home-arrow svg { display: block; width: 100%; height: auto; overflow: visible; animation: arrowDrift 3.6s ease-in-out infinite; }
   .home-arrow .shaft { fill: currentColor; }
-  .home-arrow .tail, .home-arrow .barb { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .home-arrow .barb { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
   .home-arrow:hover, .home-arrow:focus-visible { color: var(--cream); }
   .home-arrow:hover svg, .home-arrow:focus-visible svg { animation: none; transform: translateX(10px); transition: transform .45s var(--ease); }
 }

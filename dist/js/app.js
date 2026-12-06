@@ -237,8 +237,7 @@ function renderHome() {
       ${tx('ui.tagline', 'div', 'tag')}
     </div>
     <a class="home-arrow" href="${link('collections')}" aria-label="${esc(ui('viewAll'))}" title="${esc(ui('viewAll'))}"><svg viewBox="0 0 200 64" aria-hidden="true">
-      <path class="shaft" d="M14 32.15C60 31.8 120 31 178 30.9L178 33.1C120 33 60 32.4 14 32.45Z"/>
-      <path class="tail" d="M14.3 32.3C8.5 32.6 3.2 30.4 3.6 26.4C4 22.6 9.8 22.2 11.2 25.6C12.3 28.4 9.6 30.2 7.6 28.6"/>
+      <path class="shaft" d="M4 32.1C55 31.8 118 31 178 30.9L178 33.1C118 33 55 32.35 4 32.4Z"/>
       <path class="barb" d="M197 32C185.5 24.8 175 14.8 166.5 2.5M197 32C185.5 39.2 175 49.2 166.5 61.5"/>
     </svg></a>
     <div class="home-right">
