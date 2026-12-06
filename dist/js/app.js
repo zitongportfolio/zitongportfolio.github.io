@@ -242,7 +242,7 @@ function renderHome() {
     </svg></a>
     <div class="home-right">
       <a class="btn fill" href="${link('collections')}">${esc(ui('viewAll'))} →</a>
-      <a class="btn" href="${link('about')}">${esc(ui('about'))} · ${esc(ui('resumeShort'))}</a>
+      <a class="btn" href="${link('about')}">${esc(ui('about'))}</a>
     </div>
   </section>
   ${editing ? `<section class="blk epanel"><h3>${E('frames')}</h3><div class="egrid frames">${frames.map((k, i) => eimg('home.frames.' + i, ['Front', 'Right', 'Back', 'Left'][i] || '')).join('')}</div>
