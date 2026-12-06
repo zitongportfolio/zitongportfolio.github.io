@@ -241,6 +241,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 footer.foot{padding:6vh var(--pad) 5vh;display:flex;flex-wrap:wrap;gap:16px 40px;align-items:center;font-size:13px;border-top:1px solid color-mix(in srgb,var(--fg) 14%,transparent)}
 footer.foot .mail{font-family:var(--serif);font-size:clamp(20px,2.2vw,30px);text-decoration:none;border-bottom:1px solid currentColor}
 footer.foot .sp{margin-left:auto;color:var(--muted)}
+@media (max-width:900px){.grid.tight{grid-template-columns:repeat(4,minmax(0,1fr))}} /* a row of small reference pictures (Solstiss inspiration) */
+footer.foot .contact{display:flex;flex-direction:column;align-items:flex-start;gap:12px} /* résumé under the email, same size */
 .index footer.foot{padding-left:0;padding-right:0;border-color:rgba(244,236,232,.22);margin-top:8vh}
 .index footer.foot .sp{color:inherit;opacity:.7}
 

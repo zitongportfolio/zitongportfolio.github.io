@@ -130,9 +130,9 @@ document.addEventListener('click', async e => {
 
 function foot(gear) {
   return `<footer class="foot">
-    <a class="mail" href="mailto:${esc(C.email)}">${esc(C.email)}</a>
+    <div class="contact"><a class="mail" href="mailto:${esc(C.email)}">${esc(C.email)}</a>
+    <a class="mail" href="${esc(resumeHref())}" data-cv target="_blank" rel="noopener">${esc(ui('resume'))} ↓</a></div>
     ${(C.links || []).map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join('')}
-    <a href="${esc(resumeHref())}" data-cv target="_blank" rel="noopener">${esc(ui('resume'))} ↓</a>
     <span class="sp">© 2026 ${esc(C.name)} · ${esc(ui('based'))}${gear ? `<button type="button" class="gear" data-gear title="${esc(E('edit'))}" aria-label="${esc(E('edit'))}">⚙</button>` : ''}</span>
   </footer>`;
 }
@@ -2689,7 +2689,7 @@ function block(b, s, bp) {
       if (!items.length) return b.h || b.p ? wrap(head(b, bp)) : '';
       const g = group(items);
       const cls = b.t === 'mood' ? 'mood' : 'grid';
-      return wrap(head(b, bp) + `<div class="${cls} ${b.small ? 'small' : ''}" style="--cols:${b.cols || 3}">${items.map((it, i) => fig(it[0], it[1], g, i, { wide: (b.cols || 3) <= 2 })).join('')}</div>`);
+      return wrap(head(b, bp) + `<div class="${cls} ${b.small ? 'small' : ''}${b.tight ? ' tight' : ''}" style="--cols:${b.cols || 3}">${items.map((it, i) => fig(it[0], it[1], g, i, { wide: (b.cols || 3) <= 2 })).join('')}</div>`);
     }
     case 'lace': {
       const items = b.imgs || []; const g = group(items);
