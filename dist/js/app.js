@@ -96,6 +96,7 @@ function tx(p, tag = 'span', cls = '', ph = '') {
 
 /* ---------- nav ---------- */
 function renderNav(route) {
+  nav.classList.remove('open');
   const cur = route.parts[0] || '', curId = route.parts[1];
   const on = c => c ? ' class="on"' : '';
   const ex = extras();
@@ -116,7 +117,6 @@ function renderNav(route) {
 let keepScroll = null;
 function switchLang(l) {
   if (l === lang) return;
-  try { localStorage.setItem('zj-lang', l); } catch (e) {}
   const H = document.documentElement.scrollHeight;
   keepScroll = H ? scrollY / H : 0;
   const r = parse();
@@ -2888,15 +2888,10 @@ function renderAbout() {
 }
 
 /* ---------- router ---------- */
-let routeInit = false;
 function route() {
   cleanup.forEach(f => f()); cleanup = [];
   const r = parse();
-  let stored = null; try { stored = localStorage.getItem('zj-lang'); } catch (e) {}
-  if (LANGS.includes(r.lang)) { lang = r.lang; try { localStorage.setItem('zj-lang', lang); } catch (e) {} }
-  else if (!routeInit && stored && stored !== 'en' && LANGS.includes(stored)) { routeInit = true; navigate(link(r.name, stored), true); return; }
-  else { lang = 'en'; try { localStorage.setItem('zj-lang', 'en'); } catch (e) {} }
-  routeInit = true;
+  lang = LANGS.includes(r.lang) ? r.lang : 'en';
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
   renderNav(r); lbLabels();
   const [p0, p1] = r.parts;
