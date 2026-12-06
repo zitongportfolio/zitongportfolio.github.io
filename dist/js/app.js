@@ -98,7 +98,6 @@ function renderNav(route) {
       <a href="${link('collections')}"${on(cur === 'collections' || (cur === 'c' && byId(curId) && byId(curId).kind === 'collection'))}>${esc(ui('collections'))}</a>
       ${ex.map(s => `<a href="${link('c/' + s.id)}"${on(curId === s.id)}>${esc(t(s.title))}</a>`).join('')}
       <a href="${link('about')}"${on(cur === 'about')}>${esc(ui('about'))}</a>
-      <a class="cv" href="${esc(resumeHref())}" data-cv target="_blank" rel="noopener">${esc(ui('resumeShort'))} ↓</a>
       <div class="langs" role="group" aria-label="Language">${C.langs.map(([k, n]) => `<button data-lang="${k}" class="${k === lang ? 'on' : ''}" lang="${k}">${n}</button>`).join('')}</div>
     </div>`;
   const mb = nav.querySelector('.menu-btn');
@@ -2494,7 +2493,6 @@ function renderIndex() {
     <div class="rows">${rows}</div>
     ${editing ? `<div class="enew"><button type="button" class="eadd" data-a="snew" data-kind="collection">${E('newSeries')}</button><button type="button" class="eadd" data-a="snew" data-kind="extra">${E('newExtra')}</button></div>` : ''}
     <div class="also"><h3>${esc(ui('also'))}</h3><div class="mini">${minis}</div></div>
-    <div style="margin-top:8vh" class="rv"><a class="btn fill" href="${esc(resumeHref())}" data-cv target="_blank" rel="noopener">${esc(ui('resume'))} ↓</a></div>
     ${foot()}
   </section>`;
   bindFigures();
@@ -2589,7 +2587,7 @@ function renderSeries(id) {
   const nx = order[(order.indexOf(s) + 1) % order.length];
   html += `<section class="end">
       <a class="nextlink" href="${link('c/' + nx.id)}"><span>${esc(ui('nextCollection'))} →</span><b>${esc(t(nx.title))}</b></a>
-      <div class="cta"><p>${esc(ui('lookingFor'))}</p><a class="btn fill" href="${esc(resumeHref())}" data-cv target="_blank" rel="noopener">${esc(ui('resume'))} ↓</a><a class="btn" href="${link('collections')}">← ${esc(ui('back'))}</a></div>
+      <div class="cta"><p>${esc(ui('lookingFor'))}</p><a class="btn" href="${link('collections')}">← ${esc(ui('back'))}</a></div>
     </section>${foot()}</article>`;
   app.innerHTML = html;
   bindFigures();
@@ -2828,7 +2826,6 @@ function renderAbout() {
         <h1>${esc(C.name.split(' ')[0])}<br>${esc(C.name.split(' ').slice(1).join(' '))}</h1>
         ${tx('about.intro', 'p', 'bio', E('body'))}
         <div class="acts">
-          <a class="btn fill" href="${esc(resumeHref())}" data-cv target="_blank" rel="noopener">${esc(ui('resume'))} ↓</a>
           ${editing ? `${B('cv', E('cv'))}${tx('email', 'span', 'btn', E('email'))}` : `<a class="btn" href="mailto:${esc(C.email)}">${esc(C.email)}</a>`}
         </div>
         ${tx('ui.lookingFor', 'p', 'mat look')}
@@ -2843,7 +2840,7 @@ function renderAbout() {
       <div class="rv"><h2>${esc(ui('software'))}</h2>${tx('about.software', 'p')}<h2 style="margin-top:4vh">${esc(ui('languages'))}</h2>${tx('about.langs', 'p')}</div>
     </div></section>
     <section class="end"><div><span class="kick" style="color:var(--muted)">${esc(ui('contact'))}</span><a class="nextlink" href="mailto:${esc(C.email)}"><b style="font-size:clamp(26px,3.4vw,52px)">${esc(C.email)}</b></a></div>
-      <div class="cta"><a class="btn fill" href="${esc(resumeHref())}" data-cv target="_blank" rel="noopener">${esc(ui('resume'))} ↓</a><a class="btn" href="${link('collections')}">${esc(ui('viewAll'))} →</a></div></section>
+      <div class="cta"><a class="btn" href="${link('collections')}">${esc(ui('viewAll'))} →</a></div></section>
     ${foot(true)}</article>`;
   bindFigures();
 }
