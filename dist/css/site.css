@@ -867,7 +867,9 @@ body {
 .home-right .btn { font-size: 1.25rem; padding: 1rem 2.1rem; gap: .6em; }
 .home-cta { position: absolute; right: var(--pad); top: 50%; transform: translateY(-50%); z-index: 6;
   font-size: clamp(1.75rem, 2.7vw, 3rem); padding: .85em 1.6em; gap: .45em; line-height: 1;
-  box-shadow: 0 18px 50px rgba(10,2,5,.45); }
+  /* see-through: only a fine outline over the room, filled on hover */
+  background: transparent; color: var(--cream); border: 1px solid rgba(244,236,232,.55); }
+.home .btn.home-cta:hover, .home .btn.home-cta:focus-visible { background: rgba(244,236,232,.12); color: var(--cream); border-color: rgba(244,236,232,.85); }
 @media (max-width: 760px) {
   .home { grid-template-areas: "intro" "name" "dress" "cta" "actions"; grid-template-rows: auto auto minmax(18rem,44svh) auto auto; }
   .home-cta { grid-area: cta; position: relative; inset: auto; transform: none; justify-self: stretch; justify-content: center;
