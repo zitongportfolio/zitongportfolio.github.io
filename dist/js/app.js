@@ -236,8 +236,9 @@ function renderHome() {
       ${tx('ui.role', 'div', 'role')}
       ${tx('ui.tagline', 'div', 'tag')}
     </div>
-    <a class="btn home-cta" href="${link('collections')}">${esc(ui('viewAll'))} →</a>
+    <a class="home-arrow" href="${link('collections')}" aria-label="${esc(ui('viewAll'))}" title="${esc(ui('viewAll'))}"><svg viewBox="0 0 48 16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 8h45M39 1l7 7-7 7"/></svg></a>
     <div class="home-right">
+      <a class="btn fill" href="${link('collections')}">${esc(ui('viewAll'))} →</a>
       <a class="btn" href="${link('about')}">${esc(ui('about'))} · ${esc(ui('resumeShort'))}</a>
     </div>
   </section>
