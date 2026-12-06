@@ -2359,7 +2359,7 @@ function startTurn(el, angles) {
   const studio = el.classList.contains('tailoring-turn');
   let transition=null;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const SPEED = studio ? 0 : 0.18;
+  const SPEED = studio ? 0 : -0.18;   /* the dress turns the other way (reversed at Zitong's request) */
   let previousAngle = a, sway = 0, swayVelocity = 0;
   /* fringe physics: two pendulum-like springs (short and long strands) for the trailing angle, one for the outward swing */
   const phys = { lag1: 0, lag2: 0, flare: 0, time: 0 }, pv = { lag1: 0, lag2: 0, flare: 0 }; // quarter-turns per second (≈17 s for a full turn)
@@ -2486,8 +2486,8 @@ function startTurn(el, angles) {
     if (scene && !drag && !onDress(e.clientX, e.clientY)) { scene.dispatchEvent(new PointerEvent('pointerdown', e)); return; }
     e.stopPropagation(); transition=null; drag = { x: e.clientX, a, lx: e.clientX, time: performance.now() }; idle = 0; vel = 0; el.setPointerCapture(e.pointerId); el.classList.add('drag'); });
   el.addEventListener('pointermove', e => { if (scene && !drag && e.pointerType === 'mouse') el.style.cursor = scene.classList.contains('drag') ? 'grabbing' : onDress(e.clientX, e.clientY) ? '' : 'grab';
-    if (!drag) return; a = drag.a - (e.clientX - drag.x) / 160; const now = performance.now();
-    vel = Math.max(-3, Math.min(3, -(e.clientX - drag.lx) / 160 / Math.max(.012, (now - drag.time) / 1000)));
+    if (!drag) return; a = drag.a + (e.clientX - drag.x) / 160;   /* the garment follows the hand */ const now = performance.now();
+    vel = Math.max(-3, Math.min(3, (e.clientX - drag.lx) / 160 / Math.max(.012, (now - drag.time) / 1000)));
     drag.time = now; drag.lx = e.clientX; });
   const end = () => { drag = null; idle = 0; el.classList.remove('drag'); };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
