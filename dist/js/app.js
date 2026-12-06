@@ -435,7 +435,12 @@ function turnVD(canvas, imgs, garm, opt = {}) {
   let sc = kn.map(m => ((m[1] - m[0]) + (m[2] - m[0])) / ((knC[1] - knC[0]) + (knC[2] - knC[0])));
   /* one fixed scale for every angle (no breathing between photographs): each photograph is brought, as a whole and
      without changing its own proportions, to the scale of the front photograph */
-  if (opt.marks && opt.fixedScale) {
+  if (opt.marks && opt.level) {
+    /* one level for everyone: every photograph is drawn onto the rows of the front photograph (top, jacket hem and skirt
+       hem meet at the same heights at every angle) at one constant scale */
+    knC = kn[0].slice(); const d0 = (knC[1] - knC[0]) + (knC[2] - knC[0]);
+    sc = kn.map(m => ((m[1] - m[0]) + (m[2] - m[0])) / d0);
+  } else if (opt.marks && opt.fixedScale) {
     const m0 = kn[0], d0 = (m0[1] - m0[0]) + (m0[2] - m0[0]);
     sc = kn.map(m => ((m[1] - m[0]) + (m[2] - m[0])) / d0);
     kn = kn.map((m, k) => [m[0], m[0] + sc[k] * (m0[1] - m0[0]), m[0] + sc[k] * (m0[2] - m0[0])]);
@@ -627,8 +632,12 @@ function turnVD(canvas, imgs, garm, opt = {}) {
     hl.set([...enc(al ? armL[0][y] : 0), ...enc(al ? armL[1][y] : -1)], (5 * H + y) * 4); hl.set([...enc(ar ? armR[0][y] : 0), ...enc(ar ? armR[1][y] : -1)], (6 * H + y) * 4); hl.set([...enc(armHead[y]), ...enc(cvA)], (7 * H + y) * 4);
   }
   const vs = 'attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}';
+  /* flow between neighbouring photographs (measured offline, see tools/suit_flow.py): FLN samples per quarter turn,
+     each tile FLT pixels, stored as 128 + offset / FLS in the red and green of an RGB picture */
+  const FLN = opt.flow ? opt.flow.n : 1, FLS = (opt.flow ? opt.flow.s : 1).toFixed(4), FLT = opt.flow ? opt.flow.tile : [1, 1];
   const fs = `precision highp float;varying vec2 uv;
-  uniform sampler2D p0,p1,p2,p3,hl,ib;uniform float ang,hem,lag1,lag2,flare,tm,SV;uniform vec3 K0,K1,K2,K3,KC,KV;uniform vec4 SC;
+  uniform sampler2D p0,p1,p2,p3,hl,ib,fl;uniform float ang,hem,lag1,lag2,flare,tm,SV,ONLY;uniform vec4 FLI;uniform vec3 K0,K1,K2,K3,KC,KV;uniform vec4 SC;
+  const float FN=${FLN}.,FS=${FLS},SELP=${(opt.selPow || 5).toFixed(2)};const vec2 FT=vec2(${FLT[0]}.,${FLT[1]}.);
   const float PI=3.14159265,W=${W}.0,H=${H}.0,FX=${FX.toFixed(1)},DIR=${DIR}.,PT=${PT}.,XF=${opt.crossfade ? 1 : 0}.,ARMA=${opt.armRows ? 1 : 0}.,ASEL=${opt.armSel ? opt.armSel.toFixed(1) : '0.'},FINS=${opt.fins === false ? 0 : 1}.,ARMC=${opt.armV ? opt.armV[0].toFixed(1) : '-9999.'},ARMR=${opt.armV ? opt.armV[1].toFixed(1) : '0.'};
   float dec(vec2 v){return (v.x*255.*256.+v.y*255.)/16.;}
   vec2 row(float y,float r){vec4 t=texture2D(hl,vec2((clamp(floor(y),0.,H-1.)+.5)/H,(r+.5)/8.));return vec2(dec(t.rg)-2048.,dec(t.ba)-2048.);}
@@ -647,7 +656,7 @@ function turnVD(canvas, imgs, garm, opt = {}) {
   vec4 armS,gTo;float gCv;
   /* a sleeve: across the front its width from the front and back photographs; front to back its depth and place from the side photographs */
   vec2 armC(float u){return vec2(u,ARMC>-9000.?ARMC:gCv);}
-  float gHd=1.,gOnArm=0.;
+  float gHd=1.,gOnArm=0.,gOnly=-1.,gNz=-1.,gLookConf=1.,gConf=1.,gCset=0.;vec4 gLookW,gW;
   vec2 armR(float r){return vec2(r,ARMR>0.?ARMR*gHd:r);}
   /* does the body or a sleeve stand between P and a photograph (direction dk)? Only where there are sleeves. */
   bool through(vec2 o,vec2 d,vec2 c,vec2 r){vec2 inv=1./r,oo=(o-c)*inv,dd=d*inv;float qa=dot(dd,dd),qb=2.*dot(oo,dd),qc=dot(oo,oo)-1.,disc=qb*qb-4.*qa*qc;
@@ -659,16 +668,17 @@ function turnVD(canvas, imgs, garm, opt = {}) {
   /* one photograph's view of a point P (shell coordinates); fin: 0 on a shell, 1 front/back fin, 2 side fin */
   void take(sampler2D T,float k,vec2 P,vec2 n,float y,float th,float fin,float layer,out vec4 col,out float w){
    col=vec4(0.);w=0.;
+   if(layer<.5&&gOnly>-.5&&abs(k-gOnly)>.5)return;
    float tk=k*PI*.5*DIR,ck=cos(tk),sk=sin(tk);
    float c=cos(th-tk);                                            /* how close the view is to this photograph */
    if(layer>.5){if(k>.5)return;w=1.;}             /* the stand and its base stay still, as in the front photograph */
    else{
     if(c<=0.)return;
     if(fin>0.){if(abs(fin-1.-mod(k,2.))>.5)return;w=XF>0.?c*c:pow(c,1.5);}  /* a fin is seen by the two photographs it faces */
-    else{float nz=dot(n,vec2(-sk,ck));if(nz<-.02)return;if(c<.999&&blocked(P,vec2(-sk,ck)))return;
+    else{float nz=dot(n,vec2(-sk,ck));if(nz<-.02)return;if(c<.999&&blocked(P,vec2(-sk,ck)))return;gNz=nz;
      if(gOnArm>.5&&ASEL>0.){w=pow(c,ASEL)*(smoothstep(-.02,.3,nz)+.001);}else
      /* crossfade: each of the two nearest photographs paints everything it sees, and the two pictures dissolve as the view turns */
-     w=XF>0.?c*c*(.02+smoothstep(-.02,.25,nz)):pow(c,1.5)*(pow(max(nz,0.),5.)+.0005);}
+     w=XF>0.?c*c*(.02+smoothstep(-.02,.25,nz)):pow(c,1.5)*(pow(max(nz,0.),SELP)+.0005);}
    }
    float sx=layer>.5?gS:dot(P,vec2(ck,sk));vec2 q=vec2(FX+scl(k)*sx,warp(y,KC,knot(k)));col=photo(T,q);
    if(isPile(col,sx,k)!=(layer>.5))col=vec4(0.);
@@ -677,9 +687,9 @@ function turnVD(canvas, imgs, garm, opt = {}) {
   /* colour is the weighted mean of what the photographs saw; coverage leans towards the more solid of the photographs
      that matter, so an outline of one photograph does not cut a line through the other's fabric */
   vec4 look(vec2 P,vec2 n,float y,float th,float fin,float layer){
-   vec4 c0,c1,c2,c3;float w0,w1,w2,w3;
+   vec4 c0,c1,c2,c3;float w0,w1,w2,w3;gNz=fin>0.||layer>.5?1.:-1.;
    take(p0,0.,P,n,y,th,fin,layer,c0,w0);take(p1,1.,P,n,y,th,fin,layer,c1,w1);take(p2,2.,P,n,y,th,fin,layer,c2,w2);take(p3,3.,P,n,y,th,fin,layer,c3,w3);
-   float ws=w0+w1+w2+w3;if(ws<=0.)return vec4(0.);
+   float ws=w0+w1+w2+w3;gLookConf=ws>0.?smoothstep(-.02,.35,gNz):0.;gLookW=ws>0.?vec4(w0,w1,w2,w3)/ws:vec4(0.);if(ws<=0.)return vec4(0.);
    vec4 m=(w0*c0+w1*c1+w2*c2+w3*c3)/ws;
    float wm=max(max(w0,w1),max(w2,w3))*.3;
    float am=max(max(w0>=wm?c0.a:0.,w1>=wm?c1.a:0.),max(w2>=wm?c2.a:0.,w3>=wm?c3.a:0.));
@@ -691,12 +701,12 @@ function turnVD(canvas, imgs, garm, opt = {}) {
    float qa=dot(dd,dd),qb=2.*dot(oo,dd),qc=dot(oo,oo)-1.,disc=qb*qb-4.*qa*qc;if(disc<0.)return false;t=(-qb+sqrt(disc))/(2.*qa);return true;}
   float inside(vec2 P,vec2 c,float A,float Bf,float Bb){vec2 q=(P-c)/vec2(A,P.y>=c.y?Bf:Bb);float e=dot(q,q);
    if(armS.y>1.){vec2 q2=(P-armC(armS.x))/armR(armS.y);e=min(e,dot(q2,q2));}if(armS.w>1.){vec2 q2=(P-armC(armS.z))/armR(armS.w);e=min(e,dot(q2,q2));}return e;}
-  void main(){float x=uv.x*W,y=warp(uv.y*H,KV,KC),s=(x-FX)/SV;
+  vec4 render(vec2 U2){float x=U2.x*W,y=warp(U2.y*H,KV,KC),s=(x-FX)/SV;
    vec2 r0=row(y,0.),r1=row(y,1.),r2=row(y,2.);
    float cu=r0.x,A=r0.y,cv=r1.x,Bf=r1.y,Bb=r2.x;
-   if(abs(s)>r2.y){gl_FragColor=vec4(0.);return;}
+   if(abs(s)>r2.y)return vec4(0.);
    pileS=vec4(row(y,3.),row(y,4.));hasPile=y>=PT&&pileS.y>0.;
-   if(A<=0.){gl_FragColor=vec4(0.);return;}
+   if(A<=0.)return vec4(0.);
    vec2 C=vec2(cu,cv);
    /* below the hem the wax and lace trail the turn a little, more the further they hang */
    float d=clamp((y-hem)/380.,0.,1.3),p=pow(d,1.4);
@@ -728,9 +738,34 @@ function turnVD(canvas, imgs, garm, opt = {}) {
     else if(which<1.5){vec2 q=o+tv*dv;c=look(q,vec2(0.),y,th,1.,0.);if(ARMA>0.&&((armS.y>1.&&q.x<armS.x)||(armS.w>1.&&q.x>armS.z)))c=vec4(0.);if(tc>-1e8&&tv>tc)c*=smoothstep(6.,28.,abs(q.x-cu)-A);tv=-1e9;}
     else if(which<2.5){vec2 q=o+tu*dv;c=look(q,vec2(0.),y,th,2.,0.);if(tc>-1e8&&tu>tc)c*=smoothstep(6.,28.,q.y>cv?q.y-cv-Bf:cv-q.y-Bb);tu=-1e9;}
     else{c=look(Pp,normalize((Pp-pileS.xz)/(pileS.yw*pileS.yw)),y,th,0.,1.);tp=-1e9;}
+    if(gCset<.5&&(which<.5||which>2.5||c.a>.02)){gConf=gLookConf;gW=which>2.5?vec4(0.):gLookW;gCset=1.;}
     col+=c*(1.-col.a);
    }
-   gl_FragColor=col;}`;
+   return col;}
+  /* between two photographs: each is drawn with its own picture, moved along the measured flow so the same fold, seam and
+     hem of both meet (pixel alignment), and the two dissolve evenly as the view turns */
+  vec2 flowTile(float row,float j,vec2 q){q=clamp(q,.5/FT,1.-.5/FT);
+   vec2 t=texture2D(fl,vec2((j-1.+q.x)/FN,(row+q.y)/8.)).rg;return (t*255.-128.)*FS;}
+  vec2 flowBoth(float row,vec2 q){float jf=FLI.y*(FN+1.),j0=clamp(floor(jf),1.,FN),j1=clamp(j0+1.,1.,FN),wj=clamp(jf-j0,0.,1.);
+   return mix(flowTile(row,j0,q),flowTile(row,j1,q),wj)/vec2(W,H);}
+  vec4 pick(float k){return vec4(k<.5?1.:0.,abs(k-1.)<.5?1.:0.,abs(k-2.)<.5?1.:0.,k>2.5?1.:0.);}
+  void main(){
+   if(FLI.z<.5){gOnly=ONLY;gl_FragColor=render(uv);return;}
+   /* the usual picture, and how much of it each of the two neighbouring photographs paints */
+   float kA=FLI.x,kB=mod(FLI.x+1.,4.);
+   gOnly=-1.;gCset=0.;gW=vec4(0.);vec4 base=render(uv);
+   float wA=dot(gW,pick(kA)),wB=dot(gW,pick(kB)),sw=wA+wB;
+   if(sw<1e-3||wA<.01*sw||wB<.01*sw){gl_FragColor=base;return;}
+   wA/=sw;wB/=sw;
+   /* where both paint, each picture moves towards the other along the measured flow (floating textures): the same
+      fold, seam and hem of the two photographs meet, so the hand-over from one to the other is smooth and in register */
+   vec2 fab=flowBoth(FLI.x*2.,uv),fba=flowBoth(FLI.x*2.+1.,uv);
+   gOnly=kA;gCset=0.;vec4 a=render(uv-wB*fab);float ca=gConf;
+   gOnly=kB;gCset=0.;vec4 b=render(uv-wA*fba);float cb=gConf;
+   float wa=wA*(ca+1e-3),wb=wB*(cb+1e-3),ws=wa+wb;
+   vec4 m=(wa*a+wb*b)/ws;float wm=max(wa,wb)*.3,am=max(wa>=wm?a.a:0.,wb>=wm?b.a:0.),al=mix(m.a,am,.6);
+   gl_FragColor=m.a>1e-4?vec4(m.rgb/m.a*al,al):vec4(0.);
+   ${opt.flowDbg === 3 ? 'gl_FragColor=vec4(wA,wB,0.,1.);' : opt.flowDbg === 4 ? 'gl_FragColor=vec4(.5+fab*vec2(W,H)/80.,0.,1.);' : ''}}`;
   const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
   const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr);
   if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
@@ -743,23 +778,35 @@ function turnVD(canvas, imgs, garm, opt = {}) {
     if (data) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
     return t; };
   const pT = imgs.map(im => tex(im)), hT = tex(null, H, 8, hl), iT = tex(null, W, H, interior);
-  ['p0', 'p1', 'p2', 'p3', 'hl', 'ib'].forEach((k, i) => gl.uniform1i(U(k), i));
+  ['p0', 'p1', 'p2', 'p3', 'hl', 'ib', 'fl'].forEach((k, i) => gl.uniform1i(U(k), i));
+  let fT = tex(null, 1, 1, new Uint8Array([128, 128, 128, 255])), flowOn = false;
+  if (opt.flow) { const fi = new Image(); fi.onload = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, fi); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);
+      fT = t; flowOn = true; canvas.dataset.flow = 'on'; if (draw.last) draw(...draw.last); };
+    fi.src = opt.flow.src; }
   const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   const lp = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
   const size = () => { const r = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2); const h = Math.min(H, Math.round(r.height * dpr)); const w = Math.round(h * W / H); if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } gl.viewport(0, 0, canvas.width, canvas.height); };
   const draw = (f, ph = {}) => {
-    size();
+    draw.last = [f, ph]; size();
     const ff = ((f % 4) + 4) % 4, i0 = Math.floor(ff) % 4, i1 = (i0 + 1) % 4, e = .5 - .5 * Math.cos(Math.PI * (ff - Math.floor(ff)));
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.BLEND);
     gl.useProgram(pr);
     for (let k = 0; k < 4; k++) { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, pT[k]); }
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, hT);
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, iT);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, fT);
     const u = (k, v) => gl.uniform1f(U(k), v);
+    /* canvas._only (0-3) draws a single photograph's projection, for measuring the flow */
+    const only = canvas._only >= 0 ? canvas._only : -1, fr = ff - Math.floor(ff);
+    u('ONLY', only); gl.uniform4f(U('FLI'), i0, fr, flowOn && only < 0 && fr > 1e-4 ? 1 : 0, fr * fr * (3 - 2 * fr));
     u('ang', DIR * ff * Math.PI / 2); u('hem', FRINGE ? hems[i0] + (hems[i1] - hems[i0]) * e : 1e5);
-    const kv = opt.fixedScale ? knC : [0, 1, 2].map(i => kn[i0][i] + (kn[i1][i] - kn[i0][i]) * e);
+    const kv = opt.fixedScale || opt.level ? knC : [0, 1, 2].map(i => kn[i0][i] + (kn[i1][i] - kn[i0][i]) * e);
     [kn[0], kn[1], kn[2], kn[3], knC, kv].forEach((m, i) => gl.uniform3f(U(['K0', 'K1', 'K2', 'K3', 'KC', 'KV'][i]), m[0], m[1], m[2]));
-    gl.uniform4f(U('SC'), sc[0], sc[1], sc[2], sc[3]); u('SV', opt.fixedScale ? 1 : sc[i0] + (sc[i1] - sc[i0]) * e);
+    gl.uniform4f(U('SC'), sc[0], sc[1], sc[2], sc[3]); u('SV', opt.fixedScale || opt.level ? 1 : sc[i0] + (sc[i1] - sc[i0]) * e);
     u('lag1', ph.lag1 || 0); u('lag2', ph.lag2 || 0); u('flare', ph.flare || 0); u('tm', ph.time || 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -2367,7 +2414,7 @@ function startTurn(el, angles) {
       if (!gl && li.every(Boolean) && lower.strands && gOk) { try { gl = turnGL3(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
       if (!gl && li.every(Boolean)) { try { gl = turnGL2(canvas, imgs, li, lower.angles, gOk); } catch (e) { console.warn(e); gl = null; } }
     }
-    if (studio && !/[?&]renderer=suit/.test(location.search)) { try { gl = turnVD(canvas, imgs, null, Object.assign({ form: false, fringe: false, dir: 1, marks: suitMarks, union: true, arms: true, armRows: true, fixedScale: true, skirtEnv: true }, (() => { try { return JSON.parse(decodeURIComponent((location.search.match(/[?&]suit=([^&]+)/) || [])[1] || '{}')); } catch (e) { return {}; } })())); } catch (err) { console.warn(err); gl = null; } }
+    if (studio && !/[?&]renderer=suit/.test(location.search)) { try { gl = turnVD(canvas, imgs, null, Object.assign({ form: false, fringe: false, dir: 1, marks: suitMarks, union: true, arms: true, armRows: true, level: true, skirtEnv: true, flow: { src: 'media/tailoring-flow.png', n: 15, s: .5, tile: [60, 100] }, selPow: 2.5 }, (() => { try { return JSON.parse(decodeURIComponent((location.search.match(/[?&]suit=([^&]+)/) || [])[1] || '{}')); } catch (e) { return {}; } })())); } catch (err) { console.warn(err); gl = null; } }
     if (studio && !gl) { try { gl = suitGL(canvas, imgs); } catch (err) { console.warn(err); } }
     if (!gl) { try { gl = turnGL(canvas, imgs, bases, el.hasAttribute('data-nostand')); } catch (e) { gl = null; } }
     if (gl) { el.classList.add('gl-on'); draw(); }
