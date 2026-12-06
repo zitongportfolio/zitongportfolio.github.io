@@ -236,10 +236,10 @@ function renderHome() {
       ${tx('ui.role', 'div', 'role')}
       ${tx('ui.tagline', 'div', 'tag')}
     </div>
-    <a class="home-arrow" href="${link('collections')}" aria-label="${esc(ui('viewAll'))}" title="${esc(ui('viewAll'))}"><svg viewBox="0 0 200 48" aria-hidden="true">
-      <path class="shaft" d="M14 24.15C60 23.8 120 23 178 22.9L178 25.1C120 25 60 24.4 14 24.45Z"/>
-      <path class="tail" d="M14.3 24.3C8.5 24.6 3.2 22.4 3.6 18.4C4 14.6 9.8 14.2 11.2 17.6C12.3 20.4 9.6 22.2 7.6 20.6"/>
-      <path class="barb" d="M197 24C183.5 18.8 172 11.6 161.5 2.5M197 24C183.5 29.2 172 36.4 161.5 45.5"/>
+    <a class="home-arrow" href="${link('collections')}" aria-label="${esc(ui('viewAll'))}" title="${esc(ui('viewAll'))}"><svg viewBox="0 0 200 64" aria-hidden="true">
+      <path class="shaft" d="M14 32.15C60 31.8 120 31 178 30.9L178 33.1C120 33 60 32.4 14 32.45Z"/>
+      <path class="tail" d="M14.3 32.3C8.5 32.6 3.2 30.4 3.6 26.4C4 22.6 9.8 22.2 11.2 25.6C12.3 28.4 9.6 30.2 7.6 28.6"/>
+      <path class="barb" d="M197 32C185.5 24.8 175 14.8 166.5 2.5M197 32C185.5 39.2 175 49.2 166.5 61.5"/>
     </svg></a>
     <div class="home-right">
       <a class="btn fill" href="${link('collections')}">${esc(ui('viewAll'))} →</a>
