@@ -243,7 +243,8 @@ footer.foot .mail,.about-top .contact .mail{font-family:var(--serif);font-size:c
 footer.foot .sp{margin-left:auto;color:var(--muted)}
 @media (max-width:900px){.grid.tight{grid-template-columns:repeat(4,minmax(0,1fr))}} /* a row of small reference pictures (Solstiss inspiration) */
 footer.foot .contact,.about-top .contact{display:flex;flex-direction:column;align-items:flex-start;gap:12px} /* résumé under the email, same size */
-.about-top:not(.nopic) .contact{margin-top:6vh} /* About: email and résumé under the line about roles, styled like the footer */
+.about-top:not(.nopic) .contact{margin-top:6vh}
+.about-top.nopic .contact{margin-top:calc(2rem - 5vw)} /* closer to the line about roles (cancels most of the grid gap) */ /* About: email and résumé under the line about roles, styled like the footer */
 .index footer.foot{padding-left:0;padding-right:0;border-color:rgba(244,236,232,.22);margin-top:8vh}
 .index footer.foot .sp{color:inherit;opacity:.7}
 
