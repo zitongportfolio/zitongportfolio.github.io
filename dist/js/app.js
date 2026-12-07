@@ -2871,6 +2871,7 @@ function renderAbout() {
         ${tx('about.intro', 'p', 'bio', E('body'))}
         ${editing ? `<div class="acts">${B('cv', E('cv'))}${tx('email', 'span', 'btn', E('email'))}</div>` : ''}
         ${tx('ui.lookingFor', 'p', 'mat look')}
+        ${editing ? '' : `<div class="contact"><a class="mail" href="mailto:${esc(C.email)}">${esc(C.email)}</a><a class="mail" href="${esc(resumeHref())}" data-cv target="_blank" rel="noopener">${esc(ui('resume'))} ↓</a></div>`}
       </div>
       ${editing || A.image ? `<div class="pic">${editing ? eimg('about.image', '') : `<img src="${esc(big(A.image))}" alt="${esc(C.name)}">`}</div>` : ''}
     </section>
