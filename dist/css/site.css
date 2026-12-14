@@ -888,3 +888,7 @@ body {
 /* Collections: the "Selected as one of five candidates" badge, larger */
 .badge { font-size: 1.05rem; padding: .28em .95em; margin-left: .7em; vertical-align: .05em; }
 @media (max-width: 760px) { .badge { font-size: .95rem; } }
+
+/* offline copy status (home-screen app only) */
+.offline-pill{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translate(-50%,12px);z-index:300;padding:.55em 1.1em;border-radius:999px;background:rgba(34,26,28,.82);color:#f4ece8;font-family:var(--ui);font-size:13px;letter-spacing:.02em;opacity:0;pointer-events:none;transition:opacity .3s,transform .3s}
+.offline-pill.on{opacity:1;transform:translate(-50%,0)}

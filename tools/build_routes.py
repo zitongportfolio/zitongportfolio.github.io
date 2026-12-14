@@ -28,3 +28,8 @@ for slug in sorted(entries):
         f'property="og:url" content="https://zitongportfolio.github.io/{slug}/"',
     )
     (directory / "index.html").write_text(route_html, encoding="utf-8")
+
+# The list of files for the offline copy is built from the finished site, entries included.
+import build_offline  # noqa: E402
+
+build_offline.main(root)

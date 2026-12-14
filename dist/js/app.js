@@ -3438,6 +3438,63 @@ document.addEventListener('click', async e => {
   ghAsk();
 });
 
+/* ---------- offline copy (home-screen app) ----------
+   Only when the portfolio runs as a home-screen app, or the address has ?offline: register the
+   worker and download every file in /offline.json into the cache "zj-offline" (changed files only
+   on later launches), so the whole site opens without a connection. Ordinary visits download nothing. */
+const OFFLINE_TXT = {
+  en: { saving: 'Saving for offline… ', updating: 'Updating offline copy… ', done: 'Saved — works offline', fail: 'Offline copy not finished — it continues next time' },
+  zh: { saving: '正在保存离线版… ', updating: '正在更新离线版… ', done: '已保存，可离线使用', fail: '离线版没有存完，下次打开会继续' }
+};
+async function offlineCopy() {
+  const standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  if (!standalone && !new URLSearchParams(location.search).has('offline')) return;
+  if (!('serviceWorker' in navigator) || !window.caches) return;
+  const T = () => OFFLINE_TXT[lang] || OFFLINE_TXT.en;
+  let pill = null;
+  const say = (msg, hideAfter) => {
+    if (!pill) { pill = document.createElement('div'); pill.className = 'offline-pill'; pill.setAttribute('role', 'status'); document.body.appendChild(pill); }
+    pill.textContent = msg; pill.classList.add('on');
+    if (hideAfter) setTimeout(() => pill && pill.classList.remove('on'), hideAfter);
+  };
+  try {
+    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    const list = await (await fetch('/offline.json', { cache: 'no-store' })).json();
+    const cache = await caches.open('zj-offline');
+    const META = location.origin + '/__offline_meta__';
+    const old = await cache.match(META);
+    const meta = old ? await old.json() : { version: '', files: {} };
+    if (meta.version === list.version) return;
+    const fresh = Object.keys(meta.files).length === 0;
+    const todo = list.files.filter(([u, , h]) => meta.files[u] !== h);
+    const total = todo.reduce((n, f) => n + f[1], 0) || 1;
+    let got = 0, failed = 0, i = 0;
+    const tick = () => say((fresh ? T().saving : T().updating) + Math.min(99, Math.floor(got / total * 100)) + '%');
+    const saveMeta = () => cache.put(META, new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }));
+    tick();
+    const worker = async () => {
+      while (i < todo.length) {
+        const [u, size, h] = todo[i++];
+        try {
+          const res = await fetch(u, { cache: 'reload' });
+          if (!res.ok) throw new Error(String(res.status));
+          await cache.put(location.origin + u, res);
+          meta.files[u] = h;
+        } catch (x) { failed++; }
+        got += size; tick();
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    const keep = new Set(list.files.map(f => f[0]));
+    for (const u of Object.keys(meta.files)) if (!keep.has(u)) { await cache.delete(location.origin + u); delete meta.files[u]; }
+    if (!failed) meta.version = list.version;
+    await saveMeta();
+    say(failed ? T().fail : T().done, 4000);
+  } catch (x) { if (pill) say(T().fail, 4000); }
+}
+setTimeout(offlineCopy, 2500);
+
 /* ---------- start ---------- */
 if (LOCAL_EDIT) canEdit = true;
 if (!canonicalizeHash()) route();
